@@ -13,12 +13,26 @@
 
 url_template = "https://gitlab.fel.cvut.cz/api/v4/projects/{project_id}/repository/files/{encoded_path}/raw?ref={commit_sha}"
 
+# Pushing projects are mapped to WebEval users by their immutable project id, never by the
+# repository name in the webhook payload. Either list the projects explicitly ([[projects]] below),
+# or set [org] namespace: the project is then looked up here and must belong to that GitLab group,
+# the WebEval username is its path + [org] postfix.
+project_api_url = "https://gitlab.fel.cvut.cz/api/v4/projects/{project_id}"
+
 [[tokens]]
 name = "B212_B0B35APO"
 token = ""
 
 [org]
 postfix = ":b252apo"
+# GitLab group (full path) of the student projects, its token is looked up in [[tokens]]
+namespace = "B212_B0B35APO"
+
+# explicit allowlist, takes precedence over [org] namespace when present
+#[[projects]]
+#project_id = 12345
+#username = "student:b252apo"
+#repo_full_name = "B212_B0B35APO/student"   # only needed for url_template using {repo_full_name}
 
 [[tasks]]
 path = "work/bubble-sort/bubble-sort.S"

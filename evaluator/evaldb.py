@@ -2,7 +2,9 @@ import psycopg2
 from dotenv import load_dotenv
 import os
 
-load_dotenv("../.env")
+# in production the credentials come from the service environment, the project .env is not readable
+if os.access("../.env", os.R_OK):
+	load_dotenv("../.env")
 
 db_config = {
 	'user': os.getenv('DB_USER'),
@@ -10,7 +12,7 @@ db_config = {
 	'host': os.getenv('DB_HOST'),
 	'database': os.getenv('DB_DATABASE'),
 	'port': os.getenv('DB_PORT'),
-	'sslmode': 'require',
+	'sslmode': os.getenv('DB_SSLMODE', 'require'),
 	'connect_timeout': 10
 }
 

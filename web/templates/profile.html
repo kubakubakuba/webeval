@@ -71,14 +71,14 @@ Profile
 
 		<div class="row gx-2">
 			<div class="col-6">
-				<div class="card card-btn" onclick="location.href='/profile/displayname/' + encodeURIComponent(document.getElementById('set-display-input').value.trim());">
+				<div class="card card-btn" onclick="postTo('/profile/displayname/' + encodeURIComponent(document.getElementById('set-display-input').value.trim()));">
 					<div class="card-body text-center">
 						Set display name
 					</div>
 				</div>
 			</div>
 			<div class="col-6">
-				<div class="card card-btn" onclick="if(confirm('Are you sure you want to remove your display name?')) location.href='/profile/displayname/';">
+				<div class="card card-btn" onclick="if(confirm('Are you sure you want to remove your display name?')) postTo('/profile/displayname/');">
 					<div class="card-body text-center">
 						Delete display name
 					</div>
@@ -112,7 +112,7 @@ Profile
 			<select class="country-select" style="width: 200px;"> </select>
 			<select class="university-select" style="width: 200px;" disabled> </select>
 
-			<div class="card card-btn col-md-6" onclick="location.href='/profile/org/' + $('.country-select').select2('data')[0].id + '/' + encodeURIComponent($('.university-select').select2('data')[0].id.trim());">
+			<div class="card card-btn col-md-6" onclick="postTo('/profile/org/' + $('.country-select').select2('data')[0].id + '/' + encodeURIComponent($('.university-select').select2('data')[0].id.trim()));">
 				<div class="card-body text-center">
 					Confirm setup
 				</div>
@@ -170,7 +170,7 @@ Profile
 			<option value="3" {% if user.visibility == 3 %} selected {% endif %}>Private (only you can see your results)</option>
 			{% endif %}
 		</select>
-		<div class="card card-btn" onclick="location.href='/profile/privacy/' + document.getElementById('privacy-selector').value;">
+		<div class="card card-btn" onclick="postTo('/profile/privacy/' + document.getElementById('privacy-selector').value);">
 			<div class="card-body text-center">
 				Set privacy
 			</div>

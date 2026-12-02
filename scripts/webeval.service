@@ -5,15 +5,40 @@ Requires=postgresql.service
 
 [Service]
 Type=notify
-User=qtrvsim
-Group=qtrvsim
+User=qtrvsim-web
+Group=qtrvsim-web
 WorkingDirectory=PROJECT_ROOT/web
 Environment="PATH=/opt/web-venv/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="TEMPLATES_DIR=PROJECT_ROOT/S_templates"
 Environment="TASKS_DIR=PROJECT_ROOT/tasks"
+Environment="PYTHONDONTWRITEBYTECODE=1"
 ExecStart=/opt/web-venv/bin/gunicorn --workers 4 --bind 127.0.0.1:8000 --timeout 120 app:app
 Restart=always
 RestartSec=10
+
+# files created by the admin editor are group-readable by the evaluator (setgid directories)
+UMask=0027
+
+# the code is read-only, only the admin-editable directories are writable
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=PROJECT_ROOT/web/config PROJECT_ROOT/tasks PROJECT_ROOT/S_templates
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target

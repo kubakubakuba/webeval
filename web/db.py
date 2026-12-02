@@ -2,6 +2,8 @@ import psycopg2
 from dotenv import load_dotenv
 import os
 import json
+import hashlib
+import passwords
 
 # Load .env from /app/.env in Docker or ../.env locally
 env_path = "/app/.env" if os.path.exists("/app/.env") else "../.env"
@@ -168,55 +170,79 @@ def get_task_name(task_id, is_admin=False):
 def verify_manual(token, username):
 	"""Verify a user manually."""
 	(db, cursor) = connect()
-	cursor.execute("UPDATE users SET verified = true WHERE token = %s AND username = %s", (token, username))
+	# a banned user's token is "_banned_", it must never verify the account again
+	cursor.execute("UPDATE users SET verified = true WHERE token = %s AND username = %s AND token <> '_banned_'", (token, username))
 	success = cursor.rowcount > 0
 	
 	db.commit()
 	cursor.close()
 	db.close()
 	
-	return success
-
-def verify_auto(token, user, email):
-	"""Verify a user automatically."""
-	(db, cursor) = connect()
-	cursor.execute("UPDATE users SET verified = true WHERE token = %s AND username = %s AND email = %s", (token, user, email))
-	success = cursor.rowcount > 0
-
-	db.commit()
-	cursor.close()
-	db.close()
-
 	return success
 
 def reset_token(username):
 	"""Reset a user's token."""
 	(db, cursor) = connect()
-	cursor.execute("UPDATE users SET token = NULL WHERE username = %s", (username,))
+	cursor.execute("UPDATE users SET token = NULL, token_expires_at = NULL, token_attempts = 0 WHERE username = %s", (username,))
 	db.commit()
 	cursor.close()
 	db.close()
 
+RESET_CODE_VALIDITY = '30 minutes'
+RESET_CODE_MAX_ATTEMPTS = 5
+
 def add_verify_code(username, token):
-	"""Add a verification code for a user."""
+	"""Add a password reset code for a user, valid for RESET_CODE_VALIDITY."""
 	(db, cursor) = connect()
-	cursor.execute("UPDATE users SET token = %s WHERE username = %s", (token, username,))
-	
+	cursor.execute("UPDATE users SET token = %s, token_expires_at = NOW() + %s::interval, token_attempts = 0 WHERE username = %s", (token, RESET_CODE_VALIDITY, username))
+
 	db.commit()
 	cursor.close()
 	db.close()
 
 def set_new_password(username, hashed_password, token):
-	"""Set a new password for a user."""
+	"""Set a new password if token is the user's unexpired reset code. Failed attempts are counted."""
 	(db, cursor) = connect()
-	cursor.execute("UPDATE users SET password = %s, token = NULL WHERE username = %s AND token = %s", (hashed_password, username, token))
+	# only codes issued by add_verify_code have an expiry, registration tokens cannot reset a password
+	cursor.execute('''
+		UPDATE users SET password = %s, token = NULL, token_expires_at = NULL, token_attempts = 0
+		WHERE username = %s AND token = %s AND token_expires_at > NOW() AND token_attempts < %s
+	''', (hashed_password, username, token, RESET_CODE_MAX_ATTEMPTS))
 	success = cursor.rowcount > 0
+
+	if not success:
+		cursor.execute("UPDATE users SET token_attempts = token_attempts + 1 WHERE username = %s AND token_expires_at IS NOT NULL", (username,))
 
 	db.commit()
 	cursor.close()
 	db.close()
 
 	return success
+
+def update_password_hash(user_id, hashed_password):
+	"""Replace a password hash (upgrade from an old hashing scheme)."""
+	(db, cursor) = connect()
+	cursor.execute("UPDATE users SET password = %s WHERE id = %s", (hashed_password, user_id))
+	db.commit()
+	cursor.close()
+	db.close()
+
+def update_email_hash(user_id, hashed_email):
+	"""Replace an email hash (upgrade from an old hashing scheme)."""
+	(db, cursor) = connect()
+	cursor.execute("UPDATE users SET email = %s WHERE id = %s", (hashed_email, user_id))
+	db.commit()
+	cursor.close()
+	db.close()
+
+def is_password_login_enabled(user_id):
+	"""Check whether the user may log in with a password (SSO-only accounts may not)."""
+	(db, cursor) = connect()
+	cursor.execute("SELECT password_login_enabled FROM users WHERE id = %s", (user_id,))
+	result = cursor.fetchone()
+	cursor.close()
+	db.close()
+	return bool(result and result[0])
 
 def get_best_scores(taskid):
 	"""Get the best scores for a task."""
@@ -351,11 +377,25 @@ def get_last_user_code(taskid, userid):
 	db.close()
 	return code
 
-def submit(user_id, task_id, code):
-	"""Submit a solution."""
+def count_pending_submissions(user_id=None, exclude_task_id=None):
+	"""Count submissions waiting for evaluation, in total or for one user (optionally ignoring one task)."""
 	(db, cursor) = connect()
-	#insert into submissions and into results last_source
-	cursor.execute('INSERT INTO submissions (userid, taskid, file) VALUES (%s, %s, %s)', (user_id, task_id, code))
+	if user_id is None:
+		cursor.execute('SELECT COUNT(*) FROM submissions WHERE evaluated = false')
+	else:
+		cursor.execute('SELECT COUNT(*) FROM submissions WHERE evaluated = false AND userid = %s AND taskid IS DISTINCT FROM %s', (user_id, exclude_task_id))
+	count = cursor.fetchone()[0]
+	cursor.close()
+	db.close()
+	return count
+
+def submit(user_id, task_id, code):
+	"""Submit a solution. A submission still waiting in the queue for the same task is replaced."""
+	(db, cursor) = connect()
+	#replace the pending submission or insert a new one, and update results last_source
+	cursor.execute('UPDATE submissions SET file = %s, "time" = NOW() WHERE userid = %s AND taskid = %s AND evaluated = false', (code, user_id, task_id))
+	if cursor.rowcount == 0:
+		cursor.execute('INSERT INTO submissions (userid, taskid, file) VALUES (%s, %s, %s)', (user_id, task_id, code))
 	#update results last_source for userid and taskid
 	cursor.execute('''
 		INSERT INTO results (userid, taskid, last_source, result) 
@@ -596,7 +636,6 @@ def batch_import_users(users_data):
 		error_list: List of error messages
 	"""
 	import uuid
-	import hashlib
 	
 	errors = []
 	success = []
@@ -699,13 +738,12 @@ def batch_import_users(users_data):
 			import json
 			settings_json = json.dumps(settings) if settings else None
 			
-			# Generate salt and token
-			salt = hashlib.sha512(os.urandom(64)).hexdigest()
+			# Generate token
+			salt = ''
 			token = uuid.uuid4().hex
-			
-			# Hash the email with the salt
-			# Email is stored hashed for privacy, password is set to same hash (user must reset)
-			hashed_email = hashlib.sha512((email + salt).encode()).hexdigest()
+
+			# Email is stored hashed for privacy, there is no usable password until the user resets it
+			hashed_email = passwords.hash_email(email)
 			
 			# Check if this should be an SSO-only account
 			if sso_username:
@@ -719,14 +757,13 @@ def batch_import_users(users_data):
 				''', (hashed_email, token, True, username, False, display_name, country, organization, group, visibility, can_submit, settings_json, 
 					  'ctu_fel', sso_username))
 			else:
-				# Regular account: password login enabled (user must reset password)
-				# Both email and password fields contain the hashed email
+				# Regular account: password login enabled, the unusable password '!' must be reset first
 				cursor.execute('''
-					INSERT INTO users 
+					INSERT INTO users
 					(email, password, salt, token, verified, username, admin, display_name, country, organization, "group", visibility, can_submit, settings)
 					VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 					RETURNING id
-				''', (hashed_email, hashed_email, salt, token, True, username, False, display_name, country, organization, group, visibility, can_submit, settings_json))
+				''', (hashed_email, '!', salt, token, True, username, False, display_name, country, organization, group, visibility, can_submit, settings_json))
 			
 			user_id = cursor.fetchone()[0]
 			
@@ -757,20 +794,24 @@ def batch_import_users(users_data):
 	
 	return (success, errors)
 
+def hash_api_key(api_key):
+	"""API keys are stored as sha256 hex digests (they are random, a fast hash is enough)."""
+	return hashlib.sha256(api_key.encode('utf-8')).hexdigest()
+
 def create_api_key(created_by, description=None):
-	"""Create a new API key."""
+	"""Create a new API key. Returns (id, plaintext key, created_at); only the hash is stored."""
 	import secrets
 	api_key = secrets.token_urlsafe(48)  # 64 characters when base64 encoded
 	
 	(db, cursor) = connect()
 	try:
 		cursor.execute(
-			'INSERT INTO api_keys (key, created_by, description) VALUES (%s, %s, %s) RETURNING id, key, created_at',
-			(api_key, created_by, description)
+			'INSERT INTO api_keys (key, created_by, description) VALUES (%s, %s, %s) RETURNING id, created_at',
+			(hash_api_key(api_key), created_by, description)
 		)
-		result = cursor.fetchone()
+		key_id, created_at = cursor.fetchone()
 		db.commit()
-		return result
+		return (key_id, api_key, created_at)
 	except Exception as e:
 		db.rollback()
 		return None
@@ -799,7 +840,7 @@ def verify_api_key(key):
 	try:
 		cursor.execute(
 			'SELECT id, created_by, active FROM api_keys WHERE key = %s',
-			(key,)
+			(hash_api_key(key),)
 		)
 		result = cursor.fetchone()
 		
@@ -876,7 +917,7 @@ def generate_user_api_key(user_id, api_key, expiry_date):
 	try:
 		cursor.execute(
 			'UPDATE users SET user_api_key = %s, user_api_key_expiry = %s WHERE id = %s',
-			(api_key, expiry_date, user_id)
+			(hash_api_key(api_key), expiry_date, user_id)
 		)
 		db.commit()
 		return True
@@ -907,7 +948,7 @@ def verify_user_api_key(api_key):
 	try:
 		cursor.execute(
 			'SELECT id, username, verified, can_submit FROM users WHERE user_api_key = %s AND user_api_key_expiry > NOW()',
-			(api_key,)
+			(hash_api_key(api_key),)
 		)
 		result = cursor.fetchone()
 		return result

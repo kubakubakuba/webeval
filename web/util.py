@@ -74,7 +74,10 @@ def score_results(results) -> dict:
 
 	return results
 
-def check_submission_deadlines(task_data, task_name):
+def submission_window_state(task_data):
+	"""Return ('too_early', start), ('too_late', end) or (None, None) for the task's submit_start / submit_end (UTC, ...Z).
+
+	Raises ValueError when a configured time is malformed."""
 	task_submit_start_time = task_data['task'].get('submit_start', None)
 	task_submit_end_time = task_data['task'].get('submit_end', None)
 
@@ -85,11 +88,22 @@ def check_submission_deadlines(task_data, task_name):
 	if task_submit_start_time:
 		task_submit_start_time = datetime.strptime(task_submit_start_time, '%Y-%m-%dT%H:%M:%SZ')
 		if task_submit_start_time > now:
-			return render_template('submit_too_early.html', task_name=task_name, start_time=task_submit_start_time)
-	
+			return ('too_early', task_submit_start_time)
+
 	if task_submit_end_time:
 		task_submit_end_time = datetime.strptime(task_submit_end_time, '%Y-%m-%dT%H:%M:%SZ')
 		if task_submit_end_time < now:
-			return render_template('submit_too_late.html', task_name=task_name, end_time=task_submit_end_time)
+			return ('too_late', task_submit_end_time)
+
+	return (None, None)
+
+def check_submission_deadlines(task_data, task_name):
+	state, time = submission_window_state(task_data)
+
+	if state == 'too_early':
+		return render_template('submit_too_early.html', task_name=task_name, start_time=time)
+
+	if state == 'too_late':
+		return render_template('submit_too_late.html', task_name=task_name, end_time=time)
 
 	return None

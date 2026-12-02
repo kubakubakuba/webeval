@@ -1,5 +1,7 @@
 from flask import Flask, render_template, session
 from flask_mail import Mail
+from flask_wtf.csrf import CSRFProtect
+from werkzeug.middleware.proxy_fix import ProxyFix
 from markdown import markdown
 from dotenv import load_dotenv
 import os
@@ -16,6 +18,8 @@ import profile as profile_module
 import api as api_module
 import git as git_module
 import sso as sso_module
+import submission_policy
+from ratelimit import limiter
 from datetime import datetime, timezone
 
 # Load .env from /app/.env in Docker or ../.env locally
@@ -32,6 +36,25 @@ logging.basicConfig(
 app.logger.setLevel(logging.INFO)
 
 app.secret_key = os.getenv('SECRET_KEY')
+
+URL = os.getenv('BASE_URL', 'https://eval.comparch.edu.cvut.cz')
+
+# exactly one reverse proxy (Apache / nginx) sits in front of gunicorn
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
+# hard cap for every request body; submitted sources are limited further per task
+app.config['MAX_CONTENT_LENGTH'] = submission_policy.MAX_REQUEST_BYTES
+
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = os.getenv('SESSION_COOKIE_SECURE', str(URL.startswith('https://'))) == 'True'
+app.config['PERMANENT_SESSION_LIFETIME'] = 14 * 24 * 3600
+
+# CSRF tokens stay valid for the whole session (editing a solution can take long)
+app.config['WTF_CSRF_TIME_LIMIT'] = None
+csrf = CSRFProtect(app)
+
+limiter.init_app(app)
 app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER')
 app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT'))
 app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS') == 'True'
@@ -39,8 +62,6 @@ app.config['MAIL_USE_SSL'] = os.getenv('MAIL_USE_SSL') == 'True'
 app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
 app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
 app.config['MAIL_DEFAULT_SENDER'] = os.getenv('MAIL_DEFAULT_SENDER')
-
-URL = os.getenv('BASE_URL', 'https://eval.comparch.edu.cvut.cz')
 
 TEMPLATES_DIR = os.getenv('TEMPLATES_DIR', 'S_templates')
 TASKS_DIR = os.getenv('TASKS_DIR', 'tasks')
@@ -89,10 +110,15 @@ app.register_blueprint(scoreboard_module.scoreboard_bp)
 
 app.register_blueprint(profile_module.profile_bp)
 
+submission_policy.init_policy(TASKS_DIR)
+
 api_module.init_api(TASKS_DIR, URL)
+# bearer-token and HMAC authenticated, no cookies involved
+csrf.exempt(api_module.api_bp)
 app.register_blueprint(api_module.api_bp)
 
 git_module.init_git(CONFIG_DIR)
+csrf.exempt(git_module.git_bp)
 app.register_blueprint(git_module.git_bp, url_prefix='/git')
 
 @app.route('/')

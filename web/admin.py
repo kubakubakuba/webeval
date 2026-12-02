@@ -16,7 +16,7 @@ def init_admin(tasks_dir, templates_dir):
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
 
-@admin_bp.route('/reevaluate/<int:task_id>/<user_id>/<int:is_best>')
+@admin_bp.route('/reevaluate/<int:task_id>/<user_id>/<int:is_best>', methods=['POST'])
 @admin_required
 def reevaluate(task_id, user_id, is_best):
 	"""Re-evaluate a specific task submission for a user."""
@@ -24,7 +24,7 @@ def reevaluate(task_id, user_id, is_best):
 	return redirect('/task/' + str(task_id))
 
 
-@admin_bp.route('/ban/<user_id>/')
+@admin_bp.route('/ban/<user_id>/', methods=['POST'])
 @admin_required
 def ban(user_id):
 	"""Ban a user."""
@@ -32,7 +32,7 @@ def ban(user_id):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/unban/<user_id>/')
+@admin_bp.route('/unban/<user_id>/', methods=['POST'])
 @admin_required
 def unban(user_id):
 	"""Unban a user."""
@@ -40,7 +40,7 @@ def unban(user_id):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/filter/<user_id>/')
+@admin_bp.route('/filter/<user_id>/', methods=['POST'])
 @admin_required
 def filter_user(user_id):
 	"""Filter a user from scoreboards."""
@@ -56,7 +56,7 @@ def filter_user(user_id):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/unfilter/<user_id>/')
+@admin_bp.route('/unfilter/<user_id>/', methods=['POST'])
 @admin_required
 def unfilter_user(user_id):
 	"""Unfilter a user from scoreboards."""
@@ -112,7 +112,7 @@ def admin_tasks():
 	return render_template('admin_tasks.html', sessions=session, tasks=tasks)
 
 
-@admin_bp.route('/toggle/submit/')
+@admin_bp.route('/toggle/submit/', methods=['POST'])
 @admin_required
 def toggle_submit():
 	"""Toggle submission availability globally."""
@@ -132,7 +132,7 @@ def toggle_submit():
 	return redirect('/admin')
 
 
-@admin_bp.route('/reorder/<string:order>/')
+@admin_bp.route('/reorder/<string:order>/', methods=['POST'])
 @admin_required
 def reorder(order):
 	"""Reorder tasks."""
@@ -141,7 +141,7 @@ def reorder(order):
 	return redirect('/admin/tasks')
 
 
-@admin_bp.route('/rename/<int:id>/<string:name>')
+@admin_bp.route('/rename/<int:id>/<string:name>', methods=['POST'])
 @admin_required
 def rename(id, name):
 	"""Rename a task."""
@@ -149,7 +149,7 @@ def rename(id, name):
 	return redirect('/admin/tasks')
 
 
-@admin_bp.route('/repath/<int:id>/<string:name>')
+@admin_bp.route('/repath/<int:id>/<string:name>', methods=['POST'])
 @admin_required
 def repath(id, name):
 	"""Change task file path."""
@@ -158,7 +158,7 @@ def repath(id, name):
 	return redirect('/admin/tasks')
 
 
-@admin_bp.route('/available/<int:id>/<int:available>')
+@admin_bp.route('/available/<int:id>/<int:available>', methods=['POST'])
 @admin_required
 def change_available(id, available):
 	"""Toggle task availability."""
@@ -167,7 +167,7 @@ def change_available(id, available):
 	return redirect('/admin/tasks')
 
 
-@admin_bp.route('/new/<string:path>/')
+@admin_bp.route('/new/<string:path>/', methods=['POST'])
 @admin_required
 def new_task(path):
 	"""Create a new task."""
@@ -176,7 +176,7 @@ def new_task(path):
 	return redirect('/admin/tasks')
 
 
-@admin_bp.route('/resetorg/<user_id>/')
+@admin_bp.route('/resetorg/<user_id>/', methods=['POST'])
 @admin_required
 def reset_org(user_id):
 	"""Reset user organization."""
@@ -184,7 +184,7 @@ def reset_org(user_id):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/setgroup/<user_id>/<string:group>/')
+@admin_bp.route('/setgroup/<user_id>/<string:group>/', methods=['POST'])
 @admin_required
 def set_group(user_id, group):
 	"""Set user group."""
@@ -192,7 +192,7 @@ def set_group(user_id, group):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/setorg/<user_id>/<string:country>/<string:org>/')
+@admin_bp.route('/setorg/<user_id>/<string:country>/<string:org>/', methods=['POST'])
 @admin_required
 def set_org(user_id, country, org):
 	"""Set user organization and country."""
@@ -200,7 +200,7 @@ def set_org(user_id, country, org):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/togglesubmit/<user_id>/<int:can_submit>/')
+@admin_bp.route('/togglesubmit/<user_id>/<int:can_submit>/', methods=['POST'])
 @admin_required
 def toggle_can_submit(user_id, can_submit):
 	"""Toggle whether a user can submit."""
@@ -209,7 +209,7 @@ def toggle_can_submit(user_id, can_submit):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/toggledisplayname/<user_id>/<int:can_change>/')
+@admin_bp.route('/toggledisplayname/<user_id>/<int:can_change>/', methods=['POST'])
 @admin_required
 def toggle_display_name(user_id, can_change):
 	"""Toggle whether a user can change display name."""
@@ -218,7 +218,7 @@ def toggle_display_name(user_id, can_change):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/toggleapikey/<user_id>/<int:can_access>/')
+@admin_bp.route('/toggleapikey/<user_id>/<int:can_access>/', methods=['POST'])
 @admin_required
 def toggle_api_key(user_id, can_access):
 	"""Toggle whether a user can access API keys."""
@@ -227,7 +227,7 @@ def toggle_api_key(user_id, can_access):
 	return redirect('/admin/users')
 
 
-@admin_bp.route('/resetresults/<userid>/')
+@admin_bp.route('/resetresults/<userid>/', methods=['POST'])
 @admin_required
 def reset_results(userid):
 	"""Reset all results for a user."""
@@ -246,10 +246,10 @@ def scoreboards():
 
 @admin_bp.route('/apikeys', methods=['GET'])
 @admin_required
-def admin_api_keys():
-	"""Display all API keys."""
+def admin_api_keys(new_key=None):
+	"""Display all API keys. A newly created key is shown only this once."""
 	api_keys = db.get_api_keys()
-	return render_template('admin_apikeys.html', sessions=session, api_keys=api_keys)
+	return render_template('admin_apikeys.html', sessions=session, api_keys=api_keys, new_key=new_key)
 
 
 @admin_bp.route('/apikeys/create', methods=['POST'])
@@ -265,12 +265,13 @@ def create_api_key():
 	result = db.create_api_key(created_by, description if description else None)
 	
 	if result:
-		return redirect('/admin/apikeys')
+		# only the hash is stored, the plaintext key is shown in this response only
+		return admin_api_keys(new_key=result[1])
 	else:
 		return redirect('/admin/apikeys#error')
 
 
-@admin_bp.route('/apikeys/delete/<int:key_id>', methods=['POST', 'GET'])
+@admin_bp.route('/apikeys/delete/<int:key_id>', methods=['POST'])
 @admin_required
 def delete_api_key(key_id):
 	"""Delete an API key."""
@@ -278,7 +279,7 @@ def delete_api_key(key_id):
 	return redirect('/admin/apikeys')
 
 
-@admin_bp.route('/apikeys/toggle/<int:key_id>', methods=['POST', 'GET'])
+@admin_bp.route('/apikeys/toggle/<int:key_id>', methods=['POST'])
 @admin_required
 def toggle_api_key_status(key_id):
 	"""Toggle an API key's active status."""

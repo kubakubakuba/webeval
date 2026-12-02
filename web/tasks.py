@@ -5,6 +5,8 @@ from markdown import markdown
 from datetime import datetime
 from auth import login_required, check_banned
 import db
+import submission_policy
+from ratelimit import limiter, SUBMIT_LIMIT
 import os
 import toml
 import re
@@ -25,7 +27,23 @@ def init_tasks(tasks_dir, templates_dir, deadlines_func, admin_func):
 	check_admin = admin_func
 
 
+def render_rejection(e, task_name):
+	"""Render the page for a submission refused by submission_policy."""
+	if e.reason == 'disabled':
+		return render_template('disabled.html'), 403
+	if e.reason == 'user':
+		return render_template('403.html'), 403
+	if e.reason == 'task':
+		return render_template('404.html'), 404
+	if e.reason == 'too_early':
+		return render_template('submit_too_early.html', task_name=task_name, start_time=e.time), 403
+	if e.reason == 'too_late':
+		return render_template('submit_too_late.html', task_name=task_name, end_time=e.time), 403
+	return render_template('error.html', error=e.message), e.status
+
+
 @tasks_bp.route('/submit/<int:task_id>', methods=['GET', 'POST'])
+@limiter.limit(SUBMIT_LIMIT, methods=['POST'])
 @login_required
 @check_banned
 def submit(task_id):
@@ -34,45 +52,31 @@ def submit(task_id):
 	user_id = session['user_id']
 	if not db.can_user_submit(user_id):
 		return render_template('403.html'), 403
-	
-	if os.path.exists("config/.submit.disable"):
-		with open("config/.submit.disable", "r") as f:
-			if f.read() == "true":
-				return render_template('disabled.html'), 403
-	
+
+	if submission_policy.submissions_disabled():
+		return render_template('disabled.html'), 403
+
 	is_admin = check_admin()
-	
+
 	task = db.get_task(task_id, is_admin=is_admin)
 
 	if task:
 		task_name = task[0]
 	else:
 		return render_template('404.html'), 404
-	
-	task_path = db.get_task_path(task_id, is_admin=is_admin)
-	if task_path:
-		task_path = os.path.join(TASKS_DIR, os.path.basename(task_path[0]))
-
-	task_data = None
-	if os.path.exists(task_path):
-		with open(task_path) as f:
-			task_data = toml.load(f)
 
 	if request.method == 'POST':
-		deadlines_check = check_submission_deadlines(task_data, task_name)
-		
-		if deadlines_check:
-			return deadlines_check
-		
-		user_id = session['user_id']
-		code = request.form['code'].replace('\r\n', '\n')
-
-		time_uploaded = datetime.now().strftime('%Y_%m_%d_%H_%M_%S')
-
-		db.submit(user_id, task_id, code)
+		try:
+			submission_policy.submit(user_id, task_id, request.form.get('code', ''))
+		except submission_policy.SubmissionRejected as e:
+			return render_rejection(e, task_name)
 
 		return redirect('/task/' + str(task_id))
 	else:
+		task_data = submission_policy.load_task_data(task_id, is_admin=is_admin)
+		if task_data is None:
+			return render_template('error.html', error='Task configuration is unavailable, please contact the course staff.'), 503
+
 		# If there is a submission for this task by the logged in user, read the submission file
 		# Get user latest submission code
 		submission_code = db.get_last_user_code(task_id, session['user_id'])

@@ -81,7 +81,7 @@ User Management - Admin Panel
 					<option value="{{ user[0] }}">{{ user[1] }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="location.href='/admin/ban/' + document.getElementById('ban-user-selector').value;">
+			<div class="card card-btn" onclick="postTo('/admin/ban/' + document.getElementById('ban-user-selector').value);">
 				<div class="card-body text-center">
 					Ban user
 				</div>
@@ -97,7 +97,7 @@ User Management - Admin Panel
 					<option value="{{ user[0] }}">{{ user[1] }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="location.href='/admin/unban/' + document.getElementById('unban-user-selector').value;">
+			<div class="card card-btn" onclick="postTo('/admin/unban/' + document.getElementById('unban-user-selector').value);">
 				<div class="card-body text-center">
 					Unban user
 				</div>
@@ -113,7 +113,7 @@ User Management - Admin Panel
 					<option value="{{ user[0] }}">{{ user[1] }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="location.href='/admin/resetresults/' + document.getElementById('reset-user-scores-selector').value;">
+			<div class="card card-btn" onclick="postTo('/admin/resetresults/' + document.getElementById('reset-user-scores-selector').value);">
 				<div class="card-body text-center">
 					Reset user scores
 				</div>
@@ -132,7 +132,7 @@ User Management - Admin Panel
 					<option value="{{ user[0] }}">{{ user[1] }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="location.href='/admin/resetorg/' + document.getElementById('reset-user-selector').value;">
+			<div class="card card-btn" onclick="postTo('/admin/resetorg/' + document.getElementById('reset-user-selector').value);">
 				<div class="card-body text-center">
 					Reset user organization and country
 				</div>
@@ -162,7 +162,7 @@ User Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/setorg/' + document.getElementById('set-org-selector').value + '/' + document.getElementById('set-country-input').value + '/' + document.getElementById('set-org-input').value;">
+			<div class="card card-btn" onclick="postTo('/admin/setorg/' + document.getElementById('set-org-selector').value + '/' + document.getElementById('set-country-input').value + '/' + document.getElementById('set-org-input').value);">
 				<div class="card-body text-center">
 					Set organization for user
 				</div>
@@ -191,7 +191,7 @@ User Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/setgroup/' + document.getElementById('set-group-selector').value + '/' + document.getElementById('set-group-input').value;">
+			<div class="card card-btn" onclick="postTo('/admin/setgroup/' + document.getElementById('set-group-selector').value + '/' + document.getElementById('set-group-input').value);">
 				<div class="card-body text-center">
 					Set group for user
 				</div>
@@ -216,14 +216,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/1';">
+					<div class="card card-btn" onclick="postTo('/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/1');">
 						<div class="card-body text-center">
 							Allow Submit
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/0';">
+					<div class="card card-btn" onclick="postTo('/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/0');">
 						<div class="card-body text-center">
 							Disallow Submit
 						</div>
@@ -252,14 +252,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/1';">
+					<div class="card card-btn" onclick="postTo('/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/1');">
 						<div class="card-body text-center">
 							Allow Display Name Change
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/0';">
+					<div class="card card-btn" onclick="postTo('/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/0');">
 						<div class="card-body text-center">
 							Disallow Display Name Change
 						</div>
@@ -288,14 +288,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/1';">
+					<div class="card card-btn" onclick="postTo('/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/1');">
 						<div class="card-body text-center">
 							Allow API Key Access
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/0';">
+					<div class="card card-btn" onclick="postTo('/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/0');">
 						<div class="card-body text-center">
 							Disallow API Key Access
 						</div>
@@ -318,14 +318,14 @@ User Management - Admin Panel
 			</select>
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/filter/' + document.getElementById('filter-user-selector').value;">
+					<div class="card card-btn" onclick="postTo('/admin/filter/' + document.getElementById('filter-user-selector').value);">
 						<div class="card-body text-center">
 							Add to filter
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="location.href='/admin/unfilter/' + document.getElementById('filter-user-selector').value;">
+					<div class="card card-btn" onclick="postTo('/admin/unfilter/' + document.getElementById('filter-user-selector').value);">
 						<div class="card-body text-center">
 							Remove from filter
 						</div>

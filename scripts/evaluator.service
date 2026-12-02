@@ -5,15 +5,51 @@ Requires=postgresql.service
 
 [Service]
 Type=simple
-User=qtrvsim
-Group=qtrvsim
+User=qtrvsim-eval
+Group=qtrvsim-eval
 WorkingDirectory=PROJECT_ROOT/evaluator
+# only the evaluator database credentials, the project .env is not readable by this user
+EnvironmentFile=/etc/qtrvsim/evaluator.env
 Environment="PATH=/opt/eval-venv/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="TEMPLATES_DIR=PROJECT_ROOT/S_templates"
 Environment="TASKS_DIR=PROJECT_ROOT/tasks"
+Environment="JOB_ROOT=/run/qtrvsim-eval"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="PYTHONUNBUFFERED=1"
 ExecStart=/opt/eval-venv/bin/python evaluator.py
 Restart=always
 RestartSec=10
+
+# per-submission work directories (evaluator/sandbox.py mounts each one as /work)
+RuntimeDirectory=qtrvsim-eval
+RuntimeDirectoryMode=0700
+UMask=0077
+
+# hardening; submissions additionally run inside bubblewrap, which needs
+# user/mount/pid/net namespaces (so no RestrictNamespaces=) and AF_NETLINK to set up loopback
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+# resource limits for the evaluator and everything it starts
+MemoryMax=2G
+TasksMax=256
+CPUQuota=200%
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target

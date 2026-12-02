@@ -1,9 +1,12 @@
-import subprocess
 from datetime import datetime
 import re
 from collections import defaultdict
 import os
 import json
+from sandbox import run_sandboxed
+
+MAX_UART_READ = 64 * 1024 #bytes of UART output read back into the log
+JSON_OUTPUT_FILE = "qtrvsim_output.json"
 
 class QtRVSim:
 	def __init__(self, submission_file="", working_dir=""):
@@ -156,7 +159,7 @@ class QtRVSim:
 		self.set_do_compare_uart(True) #compare uart
 		self.reference_uart = uart
 		self.uart_file = f"{self.working_dir}/{uart_file}"
-		self.uart_arg += f" --serout {self.uart_file}"
+		self.uart_arg += f" --serout {uart_file}"
 
 	def set_starting_memory(self, mem):
 		'''Set the starting memory. Pass an array of pairs (address, value).
@@ -173,7 +176,7 @@ class QtRVSim:
 				for val in mem[address]:
 					file.write(f"{val}\n")
 
-			self.mem_arg += f" --load-range {address},{curr_starting_memory_file}"
+			self.mem_arg += f" --load-range {address},{address}.in"
 
 	def set_reference_ending_memory(self, mem):
 		'''Pass an array of pairs (address, value) to compare against.
@@ -188,7 +191,7 @@ class QtRVSim:
 			self.mem_output_files.append(curr_mem_output_file)
 			memory_len = len(mem[address])
 
-			self.mem_arg += f" --dump-range {address},{memory_len*4},{curr_mem_output_file}"
+			self.mem_arg += f" --dump-range {address},{memory_len*4},{address}.out"
 			for val in mem[address]:
 				self.reference_memory[address].append(val)
 
@@ -206,6 +209,8 @@ class QtRVSim:
 
 		for address in self.reference_memory.keys():
 			curr_mem_output_file = f"{self.mem_output_files_prefix}{address}.out"
+			if not os.path.exists(curr_mem_output_file):
+				continue
 			with open(curr_mem_output_file, 'r') as file:
 				for line in file:
 					mem_val = line.strip()
@@ -214,8 +219,11 @@ class QtRVSim:
 	def read_uart_file(self):
 		'''Read the uart file and set the self.uart dictionary.'''
 		self.uart = ""
-		with open(f"{self.mem_output_files_prefix}__uart.out", 'r') as file:
-			self.uart = file.read()
+		uart_output_file = f"{self.mem_output_files_prefix}__uart.out"
+		if not os.path.exists(uart_output_file):
+			return
+		with open(uart_output_file, 'r', errors='replace') as file:
+			self.uart = file.read(MAX_UART_READ)
 
 	def set_input_uart(self, uart, uart_file):
 		'''Save the uart file.
@@ -226,7 +234,7 @@ class QtRVSim:
 		self.input_uart = f"{self.working_dir}/{uart_file}"
 		with open(f"{self.input_uart}", 'w') as file:
 			file.write(uart)
-		self.uart_arg += f" --serin {self.input_uart}"
+		self.uart_arg += f" --serin {uart_file}"
 
 	def string_diff_and_hex(self, original: str, comparison: str):
 		'''Compare two strings and return the differences in hex.'''
@@ -247,7 +255,7 @@ class QtRVSim:
 
 	def clear_files(self):
 		'''Clear the memory and starting memory files.'''
-		for file in self.mem_output_files + self.starting_memory_files + [self.uart_file] + [self.input_uart] + self.custom_files:
+		for file in self.mem_output_files + self.starting_memory_files + [self.uart_file] + [self.input_uart] + self.custom_files + [f"{self.working_dir}/{JSON_OUTPUT_FILE}"]:
 			try:
 				os.remove(file)
 			except:
@@ -437,23 +445,18 @@ class QtRVSim:
 	def run_make(self):
 		'''Run make in the working directory.'''
 		command = ["make"]
-		try:
-			process = subprocess.Popen(command, cwd=self.mem_output_files_prefix, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-			stdout, stderr = process.communicate(timeout=self.timeout_time)
-		except subprocess.TimeoutExpired:
-			process.kill()
-			stdout, stderr = None, None
+		returncode, stdout, stderr, timed_out = run_sandboxed(command, self.working_dir, self.timeout_time)
+
+		if timed_out:
 			self.log += f"\nKilled after {self.timeout_time} seconds, while running make."
 			self.makefile_successfull = False
+		elif returncode == 0:
+			self.makefile_successfull = True
 		else:
-			# Check the return code
-			if process.returncode == 0:
-				self.makefile_successfull = True
-			else:
-				self.log += "\nMake command failed with return code: {}".format(process.returncode)
-				self.makefile_successfull = False
+			self.log += "\nMake command failed with return code: {}".format(returncode)
+			self.makefile_successfull = False
 
-		self.makefile_log = stderr.decode('utf-8') if stderr else ''
+		self.makefile_log = stderr
 
 		#print(stdout.decode('utf-8') if stdout else '')
 		#print(stderr.decode('utf-8') if stderr else '')
@@ -461,11 +464,10 @@ class QtRVSim:
 	def run_make_clean(self):
 		'''Run make clean in the working directory.'''
 		command = ["make", "clean"]
-		process = subprocess.Popen(command, cwd=self.mem_output_files_prefix, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-		stdout, stderr = process.communicate()
+		_, stdout, stderr, _ = run_sandboxed(command, self.working_dir, self.timeout_time)
 		if self.verbose:
-			print(stdout.decode('utf-8'))
-			print(stderr.decode('utf-8'))
+			print(stdout)
+			print(stderr)
 
 	def run(self, test_name):
 		'''Run qtrvsim with the current configuration.
@@ -480,11 +482,17 @@ class QtRVSim:
 		#print(self.dump_mem_arg)
 		arguments = arguments.split()
 		
-		json_output_file = f"{self.working_dir}/qtrvsim_output.json"
-		command = ["qtrvsim_cli"] + arguments + ["--dump-to-json", json_output_file, "--asm", self.submission_file]
+		json_output_file = f"{self.working_dir}/{JSON_OUTPUT_FILE}"
+		submission_name = os.path.basename(self.submission_file)
+		command = ["qtrvsim_cli"] + arguments + ["--dump-to-json", JSON_OUTPUT_FILE, "--asm", submission_name]
 		
 		if self.makefile_present:
-			command = ["qtrvsim_cli"] + arguments + ["--dump-to-json", json_output_file, self.submission_file.split(".")[0]]
+			command = ["qtrvsim_cli"] + arguments + ["--dump-to-json", JSON_OUTPUT_FILE, os.path.splitext(submission_name)[0]]
+
+		#outputs must be produced by this run, never left over from a previous one
+		for output_file in [json_output_file, self.uart_file] + self.mem_output_files:
+			if output_file and os.path.exists(output_file):
+				os.remove(output_file)
 
 		if self.verbose:
 			print("Running command: ", ' '.join(command), "\n\n\n")
@@ -492,24 +500,17 @@ class QtRVSim:
 		killed = False
 		assembly_error = False
 
-		try:
-			process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-			stdout, stderr = process.communicate(timeout=self.timeout_time)
-			return_code = process.returncode
+		return_code, stdout, stderr, killed = run_sandboxed(command, self.working_dir, self.timeout_time)
 
-			if return_code != 0 or "error" in stderr.decode('utf-8') or "error" in stdout.decode('utf-8'):
-				self.error_log = stdout.decode('utf-8') + stderr.decode('utf-8')
-				self.result = 5 #set error flag as a response to the error thrown by qtrvsim_cli
-				assembly_error = True
-
-		except subprocess.TimeoutExpired:
-			process.kill()
-			stdout, stderr = None, None
-			killed = True
+		if killed:
 			self.log += f"\nKilled after {self.timeout_time} seconds."
+		elif return_code != 0 or "error" in stderr or "error" in stdout:
+			self.error_log = stdout + stderr
+			self.result = 5 #set error flag as a response to the error thrown by qtrvsim_cli
+			assembly_error = True
 
-		stdout_text =  "" if killed else stdout.decode('utf-8')
-		stderr_text = f'Killed after {self.timeout_time} seconds.' if killed else stderr.decode('utf-8')
+		stdout_text =  "" if killed else stdout
+		stderr_text = f'Killed after {self.timeout_time} seconds.' if killed else stderr
 
 		if self.verbose:
 			print(f"stdout: {stdout_text}")

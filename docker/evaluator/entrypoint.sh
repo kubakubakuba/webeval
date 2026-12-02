@@ -19,18 +19,6 @@ echo "[EVALUATOR] Database is ready!"
 
 cd /app
 
-echo "[EVALUATOR] Creating .env file..."
-# Create .env file with environment variables
-cat > .env <<EOF
-DB_USER=$DB_USER
-DB_PASSWORD=$DB_PASSWORD
-DB_HOST=$DB_HOST
-DB_PORT=$DB_PORT
-DB_DATABASE=$DB_DATABASE
-TASKS_DIR=$TASKS_DIR
-EOF
-
-sed -i "s/'sslmode': 'require'/'sslmode': 'disable'/g" /app/evaldb.py
-
+# configuration is taken from the container environment, no .env file is written
 echo "[EVALUATOR] Starting evaluator service..."
 exec python3 evaluator.py

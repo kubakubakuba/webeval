@@ -7,16 +7,23 @@ from preprocessor import preprocess
 import os
 import re
 import sys
-import urllib.parse
+import shutil
+import tempfile
 import traceback
 from dotenv import load_dotenv
+import sandbox
 
-load_dotenv()
+# in production the configuration comes from the service environment, the project .env is not readable
+if os.access('.env', os.R_OK):
+	load_dotenv('.env')
 
 TIMEOUT_TIME = 10 #seconds
 
 # Configurable directory for tasks
 TASKS_DIR = os.getenv('TASKS_DIR', '../web/tasks')
+
+# Every submission gets its own fresh directory under JOB_ROOT, removed after the evaluation
+JOB_ROOT = os.getenv('JOB_ROOT', '/tmp/qtrvsim_web_eval')
 
 def fetch_submissions(count):
 	"""Fetch the earliest <count> submissions from the database."""
@@ -63,26 +70,22 @@ def evaluate_submissions(num_submissions = 10):
 		cache_exit = False
 		make_exit = False
 		filepath = ""
+		job_dir = None
+		sim = None
 
 		try:
 			with open(task_filenames[task_id]) as f:
 				preprocessed = preprocess(f)
 				task_data = toml.loads(preprocessed)
-				print(task_data)
-				#task_data = toml.load(f)
 
 				cache_max_size = task_data["task"].get("cache_max_size", -1)
 				is_c_solution = task_data["task"].get("c_solution", False)
 
-				#get PID of the running evaluator
-				pid = os.getpid()
-				#save file into /tmp/qtrvsim_web_eval/_job_PID/submission.S
-				filepath = f"/tmp/qtrvsim_web_eval/_job_{pid}/submission.S"
-				#make the directory if it does not exist
-				if is_c_solution:
-					filepath = f"/tmp/qtrvsim_web_eval/_job_{pid}/submission.c"
+				#fresh private directory for this submission (mode 0700), mounted as /work in the sandbox
+				os.makedirs(JOB_ROOT, mode=0o700, exist_ok=True)
+				job_dir = tempfile.mkdtemp(prefix=f"sub{s[0]}_", dir=JOB_ROOT)
+				filepath = os.path.join(job_dir, "submission.c" if is_c_solution else "submission.S")
 
-				os.makedirs(os.path.dirname(filepath), exist_ok=True)
 				#save the file from s[2] to filepath
 				with open(filepath, 'w') as f:
 					f.write(s[2])
@@ -253,10 +256,6 @@ def evaluate_submissions(num_submissions = 10):
 				was_accepted = 4
 				sim.log = error_log
 
-			if makefile_present:
-				sim.run_make_clean()
-				os.remove(os.path.join(os.path.dirname(filepath), "Makefile"))
-
 			print(f"  submission {s[0]} evaluated, accepted: {was_accepted}, cycles: {score}")
 			#print(sim.get_log())
 
@@ -264,27 +263,13 @@ def evaluate_submissions(num_submissions = 10):
 			db.update_submission(s[0])
 
 			db.update_result(s[4], s[1], score, was_accepted, sim.get_log())
-			
-			#TODO: remove the directory after evaluation
-			
-			#remove submission.S and __ending_mem__ and __starting_mem__ files
-			
-			try:
-				os.remove(filepath)
-			except OSError as e:
-				print(f"Error: {e.filename} - {e.strerror}.")
-
-			try:
-				os.rmdir(os.path.dirname(filepath))  # if not empty will not be deleted
-			except OSError as e:
-				print(f"Error: {e.filename} - {e.strerror}.")
 
 			#wait for a second
 			time.sleep(1)
 
 		except Exception as e:
 			try:
-				if sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
+				if sim is not None and sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
 					error_log = f"An error occurred during evaluation:\n"
 					error_log += f"Error in integrated assembly.\n"
 					
@@ -329,15 +314,18 @@ def evaluate_submissions(num_submissions = 10):
 					raise e
 
 			except Exception as e:
-				print(f"Error: {e}")
-				error_log = f"An error occurred during evaluation:\n"
-				error_log += f"{type(e).__name__}\n"
-				error_log += f"Message: {e}\n"
-				error_log += f"Traceback: {traceback.format_exc()}\n"
-				error_log += f"Please create an issue with this error on GitLab: https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/issues/new?issue[title]=Error%20in%20evaluator%20uid%20{s[4]}%20tid{s[1]}&issue[description]={type(e).__name__}%0A{urllib.parse.quote(str(traceback.format_exc()), safe='')}%0A{urllib.parse.quote(str(e), safe='')}"
+				#details stay in the evaluator log, the user only gets a reference number
+				print(f"Error evaluating submission {s[0]} (user {s[4]}, task {s[1]}): {type(e).__name__}: {e}")
+				traceback.print_exc()
+				error_log = f"An internal error occurred during evaluation of submission {s[0]}.\n"
+				error_log += f"Please report it to the course staff together with the submission number.\n"
 
 				db.update_submission(s[0])
 				db.update_result(s[4], s[1], -1, 99, error_log)
+
+		finally:
+			if job_dir is not None:
+				shutil.rmtree(job_dir, ignore_errors=True)
 
 
 def evaluator_thread(num_submissions = 10, interval = 60):
@@ -348,6 +336,13 @@ def evaluator_thread(num_submissions = 10, interval = 60):
 		time.sleep(interval)
 
 if __name__ == "__main__":
+	#never evaluate untrusted code without a working sandbox
+	try:
+		sandbox.check_available()
+	except sandbox.SandboxError as e:
+		print(f"FATAL: {e}")
+		sys.exit(1)
+
 	num_submissions = 10	#number of submissions to evaluate at a time
 	interval = 10			#seconds between evaluations
 	while True:

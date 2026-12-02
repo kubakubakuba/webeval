@@ -88,7 +88,7 @@ Task Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/rename/' + document.getElementById('rename-task-selector').value + '/' + document.getElementById('rename-task-input').value;">
+			<div class="card card-btn" onclick="postTo('/admin/rename/' + document.getElementById('rename-task-selector').value + '/' + document.getElementById('rename-task-input').value);">
 				<div class="card-body text-center">
 					Rename task
 				</div>
@@ -111,7 +111,7 @@ Task Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/repath/' + document.getElementById('change-task-selector').value + '/' + document.getElementById('change-task-input').value;">
+			<div class="card card-btn" onclick="postTo('/admin/repath/' + document.getElementById('change-task-selector').value + '/' + document.getElementById('change-task-input').value);">
 				<div class="card-body text-center">
 					Change task path
 				</div>
@@ -127,7 +127,7 @@ Task Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/new/' + document.getElementById('create-new-task').value;">
+			<div class="card card-btn" onclick="postTo('/admin/new/' + document.getElementById('create-new-task').value);">
 				<div class="card-body text-center">
 					Create new task
 				</div>
@@ -150,7 +150,7 @@ Task Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/available/' + document.getElementById('disable-task-selector').value + '/0';">
+			<div class="card card-btn" onclick="postTo('/admin/available/' + document.getElementById('disable-task-selector').value + '/0');">
 				<div class="card-body text-center">
 					Disable task
 				</div>
@@ -173,7 +173,7 @@ Task Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="location.href='/admin/available/' + document.getElementById('enable-task-selector').value + '/1';">
+			<div class="card card-btn" onclick="postTo('/admin/available/' + document.getElementById('enable-task-selector').value + '/1');">
 				<div class="card-body text-center">
 					Enable task
 				</div>
@@ -207,7 +207,7 @@ Task Management - Admin Panel
 				</tbody>
 			</table>
 
-			<div id="confirm-reorder" class="card card-btn" onclick="location.href='/admin/reorder/'">
+			<div id="confirm-reorder" class="card card-btn">
 				<div class="card-body text-center">
 					Confirm new task order
 				</div>
@@ -226,7 +226,7 @@ Task Management - Admin Panel
 					return $(this).find('td:first').text();
 				}).get().join(';');
 	
-				window.location.href = '/admin/reorder/' + newOrder;
+				postTo('/admin/reorder/' + newOrder);
 			});
 		});
 	</script>

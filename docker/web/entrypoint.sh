@@ -82,6 +82,13 @@ else
 	echo "Database schema already exists (found $TABLES_COUNT tables)"
 fi
 
+# Migrations are idempotent and run on every start, so existing databases are upgraded too
+echo "Applying database migrations..."
+for migration in /docker-init/migrations/*.sql; do
+	PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -q -h "$DB_HOST" -p "$DB_PORT" -U "$POSTGRES_USER" -d "$DB_DATABASE" -f "$migration"
+done
+(cd /app && PYTHONPATH=/app python /docker-init/migrate_password_hashes.py)
+
 # Create .env file with environment variables
 cat > /app/.env <<EOF
 DB_USER=$DB_USER

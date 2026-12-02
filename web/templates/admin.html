@@ -112,7 +112,7 @@ Admin Panel
 
 		<!-- Submissions Toggle -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/toggle/submit/';">
+			<div class="card admin-card text-center" onclick="postTo('/admin/toggle/submit/');">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-toggle-{% if submit_disabled %}off{% else %}on{% endif %}"></i>

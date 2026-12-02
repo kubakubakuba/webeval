@@ -1,10 +1,11 @@
 from flask import Blueprint, render_template, request, redirect, session
 from flask_mail import Message
-from hashlib import sha512
+import hmac
 import secrets
-import random
 import string
 import db
+import passwords
+from ratelimit import limiter, LOGIN_LIMIT, REGISTER_LIMIT, VERIFY_LIMIT, RESET_LIMIT
 import re
 
 URL = None
@@ -36,7 +37,18 @@ def reset_token(username):
 	db.reset_token(username)
 
 
+def generate_code():
+	"""Generate an 8 character verification / reset code."""
+	return ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
+
+
+def read_code(form):
+	"""Read the code entered into the four verification inputs."""
+	return ''.join(form.get(f'verification{i}', '') for i in range(4)).strip().upper()
+
+
 @login_bp.route('/register', methods=['GET', 'POST'])
+@limiter.limit(REGISTER_LIMIT, methods=['POST'])
 def register():
 	"""Handle user registration."""
 	if request.method == 'POST':
@@ -53,15 +65,15 @@ def register():
 		if len(username) > 22:
 			return render_template('register.html', sessions=session, error='Username too long.')
 
-		salt = secrets.token_hex(16)  # generate random salt for hashing password
-		hashed_password = sha512((password + salt).encode()).hexdigest()
-		hashed_email = sha512((email + salt).encode()).hexdigest()
+		salt = ''  # argon2 hashes carry their own salt
+		hashed_password = passwords.hash_password(password)
+		hashed_email = passwords.hash_email(email)
 
-		token = ''.join([''.join(random.choices(string.ascii_uppercase + string.digits, k=2)) for _ in range(4)])
+		token = generate_code()
 
 		subject = "Verify your email address"
 		recipients = [email]
-		body = f"Click the link to verify your email address: {URL}/verify/{token}/{username}/{hashed_email}"
+		body = f"Click the link to verify your email address: {URL}/verify/{token}/{username}"
 		token_parts = [token[i:i+2] for i in range(0, len(token), 2)]
 		html = f"""
 		<div style='max-width: 600px; margin: 30px auto; text-align: center;'>
@@ -77,7 +89,7 @@ def register():
 					</tr>
 				</table>
 				<p style='font-size: 16px; margin-bottom: 30px;'>Click the card below to verify your email address:</p>
-				<a href='{URL}/verify/{token}/{username}/{hashed_email}' style='text-decoration: none; color: inherit;'>
+				<a href='{URL}/verify/{token}/{username}' style='text-decoration: none; color: inherit;'>
 					<div style='border: 1px solid #ddd; padding: 20px; cursor: pointer;'>
 						<p style='font-size: 16px; margin: 0;'>Verify Email</p>
 					</div>
@@ -103,20 +115,14 @@ def register():
 
 
 @login_bp.route('/verify', methods=['GET', 'POST'])
+@limiter.limit(VERIFY_LIMIT, methods=['POST'])
 def verify_manual():
 	"""Handle manual email verification with code entry."""
 	if request.method == 'POST':
-		token = request.form.get('verification0')
-		token += request.form.get('verification1')
-		token += request.form.get('verification2')
-		token += request.form.get('verification3')
+		token = read_code(request.form)
+		username = request.form.get('username', '')
 
-		if token == "_banned_":
-			token = None
-
-		username = request.form.get('username')
-		
-		success = db.verify_manual(token, username)
+		success = len(token) == 8 and db.verify_manual(token, username)
 		if success:
 			reset_token(username)
 			return redirect('/login')
@@ -125,13 +131,13 @@ def verify_manual():
 	return render_template('verify.html')
 
 
-@login_bp.route('/verify/<token>/<user>/<email>', methods=['GET'])
-def verify_auto(token, user, email):
+@login_bp.route('/verify/<token>/<user>', methods=['GET'])
+@login_bp.route('/verify/<token>/<user>/<email>', methods=['GET'])  # links sent before the email was removed from them
+@limiter.limit(VERIFY_LIMIT)
+def verify_auto(token, user, email=None):
 	"""Handle automatic email verification via link."""
-	if token == "_banned_":
-		token = None
-
-	success = db.verify_auto(token, user, email)
+	token = token.strip().upper()
+	success = len(token) == 8 and db.verify_manual(token, user)
 	if success:
 		reset_token(user)
 		return redirect('/login')
@@ -140,25 +146,29 @@ def verify_auto(token, user, email):
 
 
 @login_bp.route('/reset', methods=['GET', 'POST'])
+@limiter.limit(RESET_LIMIT, methods=['POST'])
 def reset():
 	"""Handle password reset request."""
 	if request.method == 'POST':
 		username = request.form['username']
 		email = request.form['email']
 
+		# the response is the same whether or not the username and email match, to avoid enumeration
 		user = db.get_user(username)
 
-		is_banned = db.is_banned(user[0])
+		if user is None or db.is_banned(user[0]):
+			return redirect('/newpassword')
 
-		if user is None or is_banned:
-			return redirect('/reset')
+		user_id, _, salt, username, _, email_hashed, _, _, _, _, _, _ = user
 
-		user_id, hashed_password, salt, username, verified, email_hashed, token, display_name, country, organization, group, visibility = user
+		email_matches, new_email_hash = passwords.verify_email(email_hashed, email, salt)
+		if not email_matches:
+			return redirect('/newpassword')
 
-		if sha512((email + salt).encode()).hexdigest() != email_hashed:
-			return redirect('/reset')
+		if new_email_hash:
+			db.update_email_hash(user_id, new_email_hash)
 
-		token = ''.join([''.join(random.choices(string.ascii_uppercase + string.digits, k=2)) for _ in range(4)])
+		token = generate_code()
 
 		subject = "Reset your password"
 		recipients = [email]
@@ -202,33 +212,28 @@ def reset():
 
 
 @login_bp.route('/newpassword', methods=['GET', 'POST'])
+@limiter.limit(VERIFY_LIMIT, methods=['POST'])
 def newpassword():
 	"""Handle setting new password after reset."""
 	if request.method == 'POST':
-		token = request.form.get('verification0')
-		token += request.form.get('verification1')
-		token += request.form.get('verification2')
-		token += request.form.get('verification3')
-
-		username = request.form.get('username')
-		email = request.form.get('email')
-		password = request.form.get('password')
+		code = read_code(request.form)
+		username = request.form.get('username', '')
+		email = request.form.get('email', '')
+		password = request.form.get('password', '')
 
 		user = db.get_user(username)
 
-		is_banned = db.is_banned(user[0])
-
-		if user is None or is_banned:  # if user is banned prohibit the password change
+		if user is None or db.is_banned(user[0]) or len(code) != 8 or not password:  # if user is banned prohibit the password change
 			return redirect('/newpassword')
 
-		user_id, hashed_password, salt, username, verified, email_hashed, token, display_name, country, organization, group, visibility = user
+		# do not unpack the stored token into `code`: the code typed by the user is what gets checked
+		user_id, _, salt, username, _, email_hashed, _, _, _, _, _, _ = user
 
-		new_hashed_password = sha512((password + salt).encode()).hexdigest()
-
-		if sha512((email + salt).encode()).hexdigest() != email_hashed:
+		if not passwords.verify_email(email_hashed, email, salt)[0]:
 			return redirect('/newpassword')
 		
-		success = db.set_new_password(username, new_hashed_password, token)
+		# set_new_password checks the code, its expiry and the number of failed attempts
+		success = db.set_new_password(username, passwords.hash_password(password), code)
 
 		if success:
 			reset_token(username)
@@ -240,6 +245,7 @@ def newpassword():
 
 
 @login_bp.route('/login', methods=['GET', 'POST'])
+@limiter.limit(LOGIN_LIMIT, methods=['POST'])
 def login():
 	"""Handle user login."""
 	if request.method == 'POST':
@@ -253,15 +259,21 @@ def login():
 
 		user_id, hashed_password, salt, username, verified, email, token, display_name, country, organization, group, visibility = user
 
-		# Check if password login is enabled for this user
-		user_full = db.get_user_by_id(user_id)
-		if user_full and len(user_full) > 12:  # Check if new fields exist
-			password_login_enabled = user_full[12]  # Assuming it's the 13th field
-			if not password_login_enabled:
+		# accounts imported before the fix had sha512(email + salt) as their password
+		if hmac.compare_digest(hashed_password, email):
+			return render_template('invalid.html', redirect_url='/login')
+
+		password_matches, new_hash = passwords.verify_password(hashed_password, password, salt)
+
+		if password_matches:
+			# Check if password login is enabled for this user
+			if not db.is_password_login_enabled(user_id):
 				return render_template('error.html', 
 					error='Password login is disabled for this account. Please use SSO login.'), 403
 
-		if sha512((password + salt).encode()).hexdigest() == hashed_password:
+			if new_hash:
+				db.update_password_hash(user_id, new_hash)
+
 			if verified == 0:
 				if token == "_banned_":
 					return render_template('banned.html', sessions=session)

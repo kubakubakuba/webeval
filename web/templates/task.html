@@ -286,7 +286,7 @@
 											</a>											{% endif %}
 											
 											{% if is_admin == 1 %}
-												<a href="/admin/reevaluate/{{ task.id }}/{{ userid }}/{% if is_best == 1 %}1{% elif is_best == 0 %}0{% endif %}" class="icon-link">
+												<a href="#" onclick="postTo('/admin/reevaluate/{{ task.id }}/{{ userid }}/{% if is_best == 1 %}1{% elif is_best == 0 %}0{% endif %}'); return false;" class="icon-link">
 													<svg width="20" height="20">
 														<use href="/static/sprites.svg#reevaluate"></use>
 													</svg>
@@ -375,7 +375,7 @@
 													<use href="/static/sprites.svg#download"></use>
 												</svg>
 											</a>
-											<a href="/admin/reevaluate/{{ task.id }}/{{ userid }}/0" class="icon-link">
+											<a href="#" onclick="postTo('/admin/reevaluate/{{ task.id }}/{{ userid }}/0'); return false;" class="icon-link">
 												<svg width="20" height="20">
 													<use href="/static/sprites.svg#reevaluate"></use>
 												</svg>

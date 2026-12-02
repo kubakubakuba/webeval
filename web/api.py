@@ -1,7 +1,10 @@
-from flask import Blueprint, request
+from flask import Blueprint, request, current_app
+from werkzeug.exceptions import HTTPException
 from datetime import datetime
 from auth import api_key_required, user_api_key_required
 import db
+import submission_policy
+from ratelimit import limiter, API_LIMIT, SUBMIT_LIMIT
 import os
 import toml
 
@@ -15,6 +18,7 @@ def init_api(tasks_dir, base_url):
 	URL = base_url
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
+limiter.limit(API_LIMIT)(api_bp)
 
 
 @api_bp.route('/submit', methods=['POST'])
@@ -37,64 +41,27 @@ def api_submit():
 		user_id = db.get_user_id_by_username(username)
 		if not user_id:
 			return {'error': f'User {username} not found'}, 404
-		
-		# Check if user is admin
-		is_admin = db.is_admin_by_id(user_id)
-		is_admin = is_admin[0] if is_admin else False
-		
-		# Check if task exists and is available
-		task = db.get_task(task_id, is_admin=is_admin)
-		if not task:
-			return {'error': f'Task {task_id} not found or not available'}, 404
-		
-		# Check if user is banned
-		is_banned = db.is_banned(user_id)
-		if is_banned:
-			return {'error': 'User is banned'}, 403
-		
-		# Check if user is verified
-		user = db.get_user_by_id(user_id)
-		if not user or not user[4]:  # user[4] is verified field
-			return {'error': 'User is not verified'}, 403
-		
-		# Check submission deadlines
-		task_path = db.get_task_path(task_id)
-		if task_path:
-			task_path = os.path.join(TASKS_DIR, os.path.basename(task_path[0]))
-			if os.path.exists(task_path):
-				with open(task_path) as f:
-					task_data = toml.load(f)
-				
-				# Check deadlines
-				deadlines = task_data.get('task', {})
-				start_date = deadlines.get('start_date')
-				end_date = deadlines.get('end_date')
-				
-				if start_date:
-					start_datetime = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-					if datetime.now() < start_datetime:
-						return {'error': f'Task submissions not yet open. Opens at {start_date}'}, 403
-				
-				if end_date:
-					end_datetime = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S')
-					if datetime.now() > end_datetime:
-						return {'error': f'Task submissions closed. Deadline was {end_date}'}, 403
-		
-		# Submit the code
-		code = code.replace('\r\n', '\n')
-		db.submit(user_id, task_id, code)
-		
+
+		# same checks as every other submission path (switch, user state, task, deadlines, size, quota)
+		try:
+			task_name = submission_policy.submit(user_id, task_id, code)
+		except submission_policy.SubmissionRejected as e:
+			return {'error': e.message}, e.status
+
 		return {
 			'success': True,
 			'message': 'Submission successful',
 			'username': username,
 			'task_id': task_id,
-			'task_name': task[0],
+			'task_name': task_name,
 			'timestamp': datetime.now().isoformat()
 		}, 201
-		
+
+	except HTTPException:
+		raise
 	except Exception as e:
-		return {'error': f'Server error: {str(e)}'}, 500
+		current_app.logger.exception('API submission failed')
+		return {'error': 'Server error'}, 500
 
 
 # User API endpoints (with user API key authentication)
@@ -124,8 +91,11 @@ def user_get_tasks(user_id, username):
 			'tasks': tasks_list
 		}, 200
 		
+	except HTTPException:
+		raise
 	except Exception as e:
-		return {'error': f'Server error: {str(e)}'}, 500
+		current_app.logger.exception('API request failed')
+		return {'error': 'Server error'}, 500
 
 
 @api_bp.route('/user/task/<int:task_id>', methods=['GET'])
@@ -210,11 +180,15 @@ def user_get_task(user_id, username, task_id):
 			'submission_best': best_code
 		}, 200
 		
+	except HTTPException:
+		raise
 	except Exception as e:
-		return {'error': f'Server error: {str(e)}'}, 500
+		current_app.logger.exception('API request failed')
+		return {'error': 'Server error'}, 500
 
 
 @api_bp.route('/user/submit', methods=['POST'])
+@limiter.limit(SUBMIT_LIMIT)
 @user_api_key_required
 def user_submit(user_id, username):
 	"""
@@ -247,42 +221,12 @@ def user_submit(user_id, username):
 		if not task_id or not code:
 			return {'error': 'Missing required fields: task_id, code'}, 400
 		
-		is_admin = db.is_admin_by_id(user_id)
-		is_admin = is_admin[0] if is_admin else False
-		
-		task = db.get_task(task_id, is_admin=is_admin)
-		if not task:
-			return {'error': f'Task {task_id} not found or not available'}, 404
-		
-		task_name = task[0]
-		
-		# Read task file for deadline checking
-		task_path = db.get_task_path(task_id, is_admin=is_admin)
-		if task_path:
-			task_path = os.path.join(TASKS_DIR, os.path.basename(task_path[0]))
-			if os.path.exists(task_path):
-				with open(task_path) as f:
-					task_data = toml.load(f)
-				
-				# Check deadlines
-				deadlines = task_data.get('task', {})
-				start_date = deadlines.get('start_date')
-				end_date = deadlines.get('end_date')
-				
-				if start_date:
-					start_datetime = datetime.strptime(start_date, '%Y-%m-%d %H:%M:%S')
-					if datetime.now() < start_datetime:
-						return {'error': f'Task submissions not yet open. Opens at {start_date}'}, 403
-				
-				if end_date:
-					end_datetime = datetime.strptime(end_date, '%Y-%m-%d %H:%M:%S')
-					if datetime.now() > end_datetime:
-						return {'error': f'Task submissions closed. Deadline was {end_date}'}, 403
-		
-		# Submit the code
-		code = code.replace('\r\n', '\n')
-		db.submit(user_id, task_id, code)
-		
+		# same checks as every other submission path (switch, user state, task, deadlines, size, quota)
+		try:
+			task_name = submission_policy.submit(user_id, task_id, code)
+		except submission_policy.SubmissionRejected as e:
+			return {'error': e.message}, e.status
+
 		return {
 			'success': True,
 			'message': 'Submission successful',
@@ -292,5 +236,8 @@ def user_submit(user_id, username):
 			'timestamp': datetime.now().isoformat()
 		}, 201
 		
+	except HTTPException:
+		raise
 	except Exception as e:
-		return {'error': f'Server error: {str(e)}'}, 500
+		current_app.logger.exception('API request failed')
+		return {'error': 'Server error'}, 500

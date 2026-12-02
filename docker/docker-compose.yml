@@ -62,6 +62,11 @@ services:
       - GIT_WEBHOOK_SECRET=${GIT_WEBHOOK_SECRET}
       - GIT_PROVIDER_TOKEN=${GIT_PROVIDER_TOKEN}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - MAX_REQUEST_BYTES=${MAX_REQUEST_BYTES:-1048576}
+      - MAX_SOURCE_BYTES=${MAX_SOURCE_BYTES:-65536}
+      - MAX_PENDING_PER_USER=${MAX_PENDING_PER_USER:-3}
+      - MAX_PENDING_TOTAL=${MAX_PENDING_TOTAL:-500}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-False}
     volumes:
       - ${TEMPLATES_DIR:-../S_templates}:/data/S_templates
       - ${TASKS_DIR:-../tasks}:/data/tasks
@@ -95,17 +100,33 @@ services:
       context: ..
       dockerfile: docker/evaluator/Dockerfile
     container_name: webeval-evaluator
+    # only database access, no other secrets: submissions are compiled and simulated here
     environment:
       - DB_USER=${DB_USER:-qtrvsim}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_HOST=db
       - DB_PORT=5432
       - DB_DATABASE=${DB_DATABASE:-qtrvsim_web_eval}
+      - DB_SSLMODE=disable
       - TASKS_DIR=/data/tasks
       - TEMPLATES_DIR=/data/templates
     volumes:
-      - ${TASKS_DIR:-../tasks}:/data/tasks
+      - ${TASKS_DIR:-../tasks}:/data/tasks:ro
       - ${TEMPLATES_DIR:-../S_templates}:/data/templates:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop:
+      - ALL
+    # bubblewrap (evaluator/sandbox.py) needs unprivileged user namespaces and mount:
+    # the seccomp profile is Docker's default plus these syscalls, AppArmor's docker-default denies mount
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./evaluator/seccomp-bwrap.json
+      - apparmor=unconfined
+    mem_limit: 2g
+    pids_limit: 128
+    cpus: 2
     depends_on:
       db:
         condition: service_healthy

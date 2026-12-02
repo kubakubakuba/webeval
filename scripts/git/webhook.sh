@@ -2,7 +2,7 @@
 
 URL="${1:-http://localhost/git/webhook}"
 
-SECRET="0qmSbIL9KaZ0VJZXxG6LBC1aTPDVtvYZQivVkcYLKzcZ5uOP9LeFdFruSZHUJQOK"
+SECRET="__PASSWORD__"
 
 PAYLOAD_FILE="payload.json"
 

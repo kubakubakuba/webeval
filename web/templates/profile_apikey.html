@@ -112,10 +112,19 @@ API Key Management
 	<div class="two-column-layout">
 		<div class="left-column">
 			{% if api_key %}
+				{% if new_api_key %}
 				<div class="api-key-box">
-					<span class="api-key-text">{{ api_key[:16] }}...</span>
-					<button class="copy-btn" onclick="copyToClipboard('{{ api_key }}')">Copy</button>
+					<span class="api-key-text">{{ new_api_key }}</span>
+					<button class="copy-btn" onclick="copyToClipboard('{{ new_api_key }}')">Copy</button>
 				</div>
+				<div class="warning-box">
+					<strong>Copy your API key now.</strong> It is stored only as a hash and will not be shown again.
+				</div>
+				{% else %}
+				<div class="api-key-box">
+					<span class="api-key-text">API key is set (hidden). Generate a new one if you lost it.</span>
+				</div>
+				{% endif %}
 
 				<p><strong>Expires:</strong> {{ api_key_expiry.strftime('%Y-%m-%d %H:%M:%S') if api_key_expiry else 'Never' }}</p>
 

@@ -76,7 +76,7 @@ def profile():
 		sso_linked=sso_linked, sso_unlinked=sso_unlinked)
 
 
-@profile_bp.route('/org/<string:country>/<string:org>')
+@profile_bp.route('/org/<string:country>/<string:org>', methods=['POST'])
 @login_required
 def change_org(country, org):
 	"""Change user's organization and country."""
@@ -95,8 +95,8 @@ def change_org(country, org):
 	return redirect('/profile')
 
 
-@profile_bp.route('/displayname/<string:displayname>')
-@profile_bp.route('/displayname/', defaults={'displayname': ''})
+@profile_bp.route('/displayname/<string:displayname>', methods=['POST'])
+@profile_bp.route('/displayname/', defaults={'displayname': ''}, methods=['POST'])
 @login_required
 def change_displayname(displayname):
 	"""Change user's display name."""
@@ -123,7 +123,7 @@ def change_displayname(displayname):
 	return redirect('/profile')
 
 
-@profile_bp.route('/privacy/<int:visibility>')
+@profile_bp.route('/privacy/<int:visibility>', methods=['POST'])
 @login_required
 def change_privacy(visibility):
 	"""Change user's privacy/visibility settings."""
@@ -148,8 +148,8 @@ def change_privacy(visibility):
 
 @profile_bp.route('/api-key', methods=['GET'])
 @login_required
-def api_key():
-	"""Display user's API key management page."""
+def api_key(new_api_key=None):
+	"""Display user's API key management page. A newly generated key is shown only this once."""
 	userid = session['user_id']
 	
 	# Check if user is allowed to access API keys
@@ -184,7 +184,8 @@ def api_key():
 		user=user_dict, 
 		api_key=api_key,
 		api_key_expiry=api_key_expiry,
-		is_expired=is_expired)
+		is_expired=is_expired,
+		new_api_key=new_api_key)
 
 
 @profile_bp.route('/api-key/generate', methods=['POST'])
@@ -199,9 +200,9 @@ def generate_api_key():
 	# Set expiry to 30 days from now
 	expiry_date = datetime.now() + timedelta(days=30)
 	
-	# Save to database
+	# Save to database (hashed), the plaintext key is shown only in this response
 	if db.generate_user_api_key(userid, new_api_key, expiry_date):
-		return redirect('/profile/api-key')
+		return api_key(new_api_key=new_api_key)
 	else:
 		return render_template('400.html'), 400
 

@@ -83,5 +83,31 @@ else
 	echo "Database schema already exists (found $TABLES_COUNT tables)"
 fi
 
+# The evaluator gets its own role: it reads the queue and writes results, nothing else
+# (no access to users, API keys or settings). Safe to re-run on an existing database.
+if [ -n "$EVAL_DB_USER" ]; then
+	echo "Creating evaluator database user '$EVAL_DB_USER'..."
+	PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$POSTGRES_USER" -d "$DB_DATABASE" <<-EOSQL
+		DO \$\$
+		BEGIN
+			IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$EVAL_DB_USER') THEN
+				CREATE ROLE $EVAL_DB_USER LOGIN PASSWORD '$EVAL_DB_PASSWORD';
+			ELSE
+				ALTER ROLE $EVAL_DB_USER PASSWORD '$EVAL_DB_PASSWORD';
+			END IF;
+		END
+		\$\$;
+		REVOKE ALL ON ALL TABLES IN SCHEMA public FROM $EVAL_DB_USER;
+		GRANT CONNECT ON DATABASE $DB_DATABASE TO $EVAL_DB_USER;
+		GRANT USAGE ON SCHEMA public TO $EVAL_DB_USER;
+		GRANT SELECT ON tasks TO $EVAL_DB_USER;
+		GRANT SELECT, UPDATE ON submissions TO $EVAL_DB_USER;
+		GRANT SELECT, INSERT, UPDATE ON results TO $EVAL_DB_USER;
+EOSQL
+	echo "[OK] Evaluator database user ready"
+else
+	echo "[WARNING] EVAL_DB_USER not set, the evaluator will share the application database user"
+fi
+
 echo ""
 echo "[OK] Database setup complete"
