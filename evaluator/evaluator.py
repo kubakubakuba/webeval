@@ -74,16 +74,21 @@ def evaluate_submissions(num_submissions = 10):
 		sim = None
 
 		try:
+			#fresh private directory for this submission (mode 0700), mounted as /work in the sandbox
+			os.makedirs(JOB_ROOT, mode=0o700, exist_ok=True)
+			job_dir = tempfile.mkdtemp(prefix=f"sub{s[0]}_", dir=JOB_ROOT)
+
 			with open(task_filenames[task_id]) as f:
-				preprocessed = preprocess(f)
+				#[preprocessor] expressions are evaluated in the sandbox, in their own directory
+				preprocess_dir = os.path.join(job_dir, "preprocess")
+				os.mkdir(preprocess_dir, mode=0o700)
+				preprocessed = preprocess(f, preprocess_dir)
+				shutil.rmtree(preprocess_dir)
 				task_data = toml.loads(preprocessed)
 
 				cache_max_size = task_data["task"].get("cache_max_size", -1)
 				is_c_solution = task_data["task"].get("c_solution", False)
 
-				#fresh private directory for this submission (mode 0700), mounted as /work in the sandbox
-				os.makedirs(JOB_ROOT, mode=0o700, exist_ok=True)
-				job_dir = tempfile.mkdtemp(prefix=f"sub{s[0]}_", dir=JOB_ROOT)
 				filepath = os.path.join(job_dir, "submission.c" if is_c_solution else "submission.S")
 
 				#save the file from s[2] to filepath

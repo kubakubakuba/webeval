@@ -17,6 +17,7 @@ CREATE TABLE users (
     token character varying(255),
     token_expires_at timestamp with time zone,
     token_attempts integer NOT NULL DEFAULT 0,
+    session_version integer NOT NULL DEFAULT 0,
     verified boolean NOT NULL DEFAULT false,
     username character varying(255) NOT NULL,
     admin boolean NOT NULL DEFAULT false,

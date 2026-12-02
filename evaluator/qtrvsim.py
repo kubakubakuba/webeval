@@ -25,52 +25,19 @@ class QtRVSim:
 		self.working_dir = working_dir
 
 		self.args = ""
-		self.mem_arg = ""
-		self.dump_mem_arg = ""
-		self.uart_arg = ""
-		self.uart_file = ""
 		self.custom_files = []
 		self.submission_file = submission_file
 
-		self.compare_registes = defaultdict(str) # list of registers to compare
-		self.reference_memory = defaultdict(list) # list of memory to compare
-		self.reference_uart = ""
-		self.input_uart = ""
-		self.starting_memory_addresses = []
 		self.scoring_expr = [] # Score is the sum of these fields
-
-		self.reference_ending_memory_addr = 0
-		self.reference_ending_memory_length = 0
-
-		self.do_compare_registers = False
-		self.do_compare_memory = False
-		self.do_set_starting_memory = False
-		self.do_set_compare_uart = False
-		self.do_set_input_uart = False
-
-		self.cycles = -1
-		self.result = -1
-		self.is_private = False
-		self.cache_stats = defaultdict(int)
-		self.scores = defaultdict(int)
 
 		self.timeout_time = 10 	#seconds
 		self.cycle_limit = 0 	#cycles
-
 		self.cycle_limit_set = False
-		self.cycle_limit_exceeded = False
-
-		self.regs = defaultdict(int)
-		self.mem = defaultdict(list)
-		self.uart = ""
 
 		self.verbose = False
 
 		self.mem_output_files_prefix = working_dir + "/"
 		self.starting_memory_files_prefix = working_dir + "/"
-
-		self.mem_output_files = []
-		self.starting_memory_files = []
 
 		self.register_names = [
 			"zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
@@ -79,14 +46,53 @@ class QtRVSim:
 			"s8", "s9", "s10","s11", "t3", "t4", "t5", "t6"
 		]
 
-		self.results = {}
+		self.results = {} # testcase name -> (result, cycles score, cache score), kept for the whole task
 
 		self.makefile_present = False
 		self.makefile_successfull = True
 		self.makefile_log = ""
 
+		self._init_testcase_state()
+
+	def _init_testcase_state(self):
+		'''Set everything that describes or results from a single testcase to its initial value.
+
+		Called from __init__ and reset(), so a testcase never sees the checks, inputs or outputs
+		of the previous one (e.g. a UART comparison carried over to a testcase without UART).'''
+		self.mem_arg = ""
+		self.dump_mem_arg = ""
+		self.uart_arg = ""
+		self.uart_file = ""
+		self.input_uart = ""
+
+		self.compare_registes = defaultdict(int) # registers to compare
+		self.reference_memory = defaultdict(list) # memory to compare
+		self.reference_uart = ""
+		self.starting_memory_addresses = []
+
+		self.mem_output_files = []
+		self.starting_memory_files = []
+
+		self.do_compare_registers = False
+		self.do_compare_memory = False
+		self.do_set_starting_memory = False
+		self.do_set_compare_uart = False
+		self.do_set_input_uart = False
+
+		self.is_private = False
+
+		self.cycles = -1
+		self.result = -1
+		self.cycle_limit_exceeded = False
+		self.cache_stats = defaultdict(int)
+		self.scores = defaultdict(int)
+
+		self.regs = defaultdict(int)
+		self.mem = defaultdict(list)
+		self.uart = ""
+
 		self.error_log = ""
-	
+
 	def get_result(self) -> int:
 		'''Return the result of the evaluation.'''
 		return self.result
@@ -112,8 +118,6 @@ class QtRVSim:
 		self.args = args
 
 		#find --cycle-limit <int:value>
-		print(args)
-
 		match = re.search(r"--cycle-limit (\d+)", args)
 		if match:
 			self.cycle_limit = int(match.group(1))
@@ -254,11 +258,11 @@ class QtRVSim:
 		return '\n'.join(log)
 
 	def clear_files(self):
-		'''Clear the memory and starting memory files.'''
-		for file in self.mem_output_files + self.starting_memory_files + [self.uart_file] + [self.input_uart] + self.custom_files + [f"{self.working_dir}/{JSON_OUTPUT_FILE}"]:
+		'''Remove the files of the current testcase and the task files.'''
+		for file in self._testcase_files() + self.custom_files:
 			try:
 				os.remove(file)
-			except:
+			except OSError:
 				pass
 
 	def end_eval(self, testcase):
@@ -291,18 +295,16 @@ class QtRVSim:
 
 		self.custom_files.append(f"{self.working_dir}/{file_name}")
 
+	def _testcase_files(self):
+		'''Files created for or by the current testcase.'''
+		return self.mem_output_files + self.starting_memory_files + [self.uart_file, self.input_uart, f"{self.working_dir}/{JSON_OUTPUT_FILE}"]
+
 	def reset(self):
-		'''Reset the evaluator.'''
-		self.do_compare_memory = False
-		self.do_compare_registers = False
-		self.is_private = False
-		self.starting_memory_addr = 0
-		self.reference_ending_memory_addr = 0
-		self.reference_ending_memory_length = 0
-		self.mem = defaultdict(list)
-		self.regs = defaultdict(int)
-		self.compare_registes = defaultdict(int)
-		self.reference_memory = defaultdict(list)
+		'''Prepare for the next testcase: remove its files and forget all per-testcase state.'''
+		for file in self._testcase_files():
+			if file and os.path.exists(file):
+				os.remove(file)
+		self._init_testcase_state()
 
 	def rgx_get_cache_stats(self, log):
 		'''Get the cache stats from the stdout of qtrvsim. Set them to the self.cache_stats dictionary.'''

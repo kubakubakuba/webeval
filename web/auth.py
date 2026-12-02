@@ -3,6 +3,38 @@ from functools import wraps
 import db as db
 
 
+def start_session(user_id, username, login_method):
+	"""Log the user in. Every login path goes through here.
+
+	Anything left in the session from before the login is dropped. The user's current
+	session_version is recorded so the session can be revoked server-side."""
+	state = db.get_session_state(user_id)
+	session.clear()
+	session['logged_in'] = True
+	session['user_id'] = str(user_id)
+	session['username'] = username
+	session['login_method'] = login_method
+	session['session_version'] = state[0] if state else None
+
+
+def validate_session():
+	"""Runs before every request: drop a session whose user was deleted, banned or unverified,
+	or whose session_version is outdated (logout everywhere, password reset, ban).
+
+	Sessions created before session_version existed carry none and are dropped too."""
+	if request.endpoint == 'static' or 'user_id' not in session:
+		return
+
+	state = db.get_session_state(session['user_id'])
+	if state is None:
+		session.clear()
+		return
+
+	session_version, verified, banned = state
+	if banned or not verified or session.get('session_version') != session_version:
+		session.clear()
+
+
 def login_required(f):
 	"""Decorator to require user to be logged in."""
 	@wraps(f)

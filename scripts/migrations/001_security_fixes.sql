@@ -1,8 +1,13 @@
--- Security fixes (2026-10): password reset code expiry, imported accounts without a usable password.
+-- Security fixes (2026): password reset code expiry, revocable sessions, imported accounts
+-- without a usable password, hashed API keys.
 -- Idempotent, safe to run repeatedly. Run BEFORE scripts/migrate_password_hashes.py.
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_expires_at timestamp with time zone;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_attempts integer NOT NULL DEFAULT 0;
+
+-- Sessions are signed cookies; every session stores the user's session_version at login and is
+-- dropped once it differs. Bumped on ban, password reset and "log out of all devices".
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0;
 
 -- Accounts created by the CSV import had password = sha512(email + salt), so the email
 -- address worked as the password. They get an unusable password and must use the reset.

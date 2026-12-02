@@ -219,6 +219,15 @@ def revoke_api_key():
 		return render_template('400.html'), 400
 
 
+@profile_bp.route('/logout-all', methods=['POST'])
+@login_required
+def logout_all():
+	"""End every session of the user, on all devices (e.g. after logging in on a shared lab computer)."""
+	db.bump_session_version(session['user_id'])
+	session.clear()
+	return redirect('/login')
+
+
 @profile_bp.route('/theme/<theme_name>', methods=['POST'])
 @login_required
 def save_theme(theme_name):

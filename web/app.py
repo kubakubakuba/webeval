@@ -20,6 +20,7 @@ import git as git_module
 import sso as sso_module
 import submission_policy
 from ratelimit import limiter
+from auth import validate_session
 from datetime import datetime, timezone
 
 # Load .env from /app/.env in Docker or ../.env locally
@@ -76,6 +77,22 @@ def get_filtered_users():
 	return [f for f in os.listdir(FILTER_DIR) if os.path.isfile(os.path.join(FILTER_DIR, f))]
 
 mail = Mail(app)
+
+# revoked, banned or outdated sessions are dropped before any route sees them
+app.before_request(validate_session)
+
+@app.after_request
+def set_security_headers(response):
+	"""Headers that do not depend on the page: no framing (clickjacking of the one-click admin
+	actions), no MIME sniffing, no full URLs (verification links carry codes) sent to other sites.
+	setdefault keeps anything a route or the reverse proxy decided differently."""
+	response.headers.setdefault('X-Frame-Options', 'DENY')
+	response.headers.setdefault('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+	response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+	response.headers.setdefault('Referrer-Policy', 'same-origin')
+	if app.config['SESSION_COOKIE_SECURE']:
+		response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+	return response
 
 def check_admin() -> bool:
 	if 'logged_in' not in session:

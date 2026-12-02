@@ -5,6 +5,7 @@ import secrets
 import string
 import db
 import passwords
+from auth import start_session
 from ratelimit import limiter, LOGIN_LIMIT, REGISTER_LIMIT, VERIFY_LIMIT, RESET_LIMIT
 import re
 
@@ -65,11 +66,19 @@ def register():
 		if len(username) > 22:
 			return render_template('register.html', sessions=session, error='Username too long.')
 
+		policy_error = passwords.password_policy_error(password, username)
+		if policy_error:
+			return render_template('register.html', sessions=session, error=policy_error)
+
 		salt = ''  # argon2 hashes carry their own salt
 		hashed_password = passwords.hash_password(password)
 		hashed_email = passwords.hash_email(email)
 
 		token = generate_code()
+
+		# create the account first: no verification email is sent for a username that is taken
+		if not db.register(username, hashed_password, hashed_email, salt, token):
+			return render_template('register.html', sessions=session, error='Username is already taken')
 
 		subject = "Verify your email address"
 		recipients = [email]
@@ -101,15 +110,13 @@ def register():
 		"""
 
 		sent = send_email(subject, recipients, body, html)
-		
+
 		if not sent:
+			# the account could never be verified, free the username again
+			db.delete_unverified_user(username, token)
 			return render_template('register.html', sessions=session, error='There was an error while sending the email.')
-		
-		register_successful = db.register(username, hashed_password, hashed_email, salt, token)
-		if register_successful:
-			return redirect('/verify')
-		else:
-			return render_template('register.html', sessions=session, error='Username is already taken')
+
+		return redirect('/verify')
 	else:
 		return render_template('register.html', sessions=session)
 
@@ -221,9 +228,14 @@ def newpassword():
 		email = request.form.get('email', '')
 		password = request.form.get('password', '')
 
+		# checked before looking the user up, so the message reveals nothing about the account
+		policy_error = passwords.password_policy_error(password, username)
+		if policy_error:
+			return render_template('newpassword.html', error=policy_error)
+
 		user = db.get_user(username)
 
-		if user is None or db.is_banned(user[0]) or len(code) != 8 or not password:  # if user is banned prohibit the password change
+		if user is None or db.is_banned(user[0]) or len(code) != 8:  # if user is banned prohibit the password change
 			return redirect('/newpassword')
 
 		# do not unpack the stored token into `code`: the code typed by the user is what gets checked
@@ -279,10 +291,7 @@ def login():
 					return render_template('banned.html', sessions=session)
 				return redirect('/verify')
 			
-			session['logged_in'] = True
-			session['user_id'] = user_id
-			session['username'] = username
-			session['login_method'] = 'password'
+			start_session(user_id, username, 'password')
 			return redirect('/')
 		else:
 			return render_template('invalid.html', redirect_url='/login')

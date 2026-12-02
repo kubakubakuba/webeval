@@ -67,6 +67,9 @@ services:
       - MAX_PENDING_PER_USER=${MAX_PENDING_PER_USER:-3}
       - MAX_PENDING_TOTAL=${MAX_PENDING_TOTAL:-500}
       - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-False}
+      # the web entrypoint creates the evaluator's restricted database role
+      - EVAL_DB_USER=${EVAL_DB_USER:-qtrvsim_eval}
+      - EVAL_DB_PASSWORD=${EVAL_DB_PASSWORD:?EVAL_DB_PASSWORD must be set in .env}
     volumes:
       - ${TEMPLATES_DIR:-../S_templates}:/data/S_templates
       - ${TASKS_DIR:-../tasks}:/data/tasks
@@ -100,10 +103,10 @@ services:
       context: ..
       dockerfile: docker/evaluator/Dockerfile
     container_name: webeval-evaluator
-    # only database access, no other secrets: submissions are compiled and simulated here
+    # only its own restricted database role, no other secrets: submissions are compiled and simulated here
     environment:
-      - DB_USER=${DB_USER:-qtrvsim}
-      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_USER=${EVAL_DB_USER:-qtrvsim_eval}
+      - DB_PASSWORD=${EVAL_DB_PASSWORD:?EVAL_DB_PASSWORD must be set in .env}
       - DB_HOST=db
       - DB_PORT=5432
       - DB_DATABASE=${DB_DATABASE:-qtrvsim_web_eval}

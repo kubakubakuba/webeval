@@ -20,6 +20,21 @@ LEGACY_PREFIX = "legacy$"
 SHA512_HEX = re.compile(r'^[0-9a-f]{128}$')
 
 
+MIN_PASSWORD_LENGTH = 10
+MAX_PASSWORD_BYTES = 1024
+
+
+def password_policy_error(password, username=''):
+	"""Reason why a new password is not acceptable, None when it is. Applies to new passwords only."""
+	if len(password) < MIN_PASSWORD_LENGTH:
+		return f'Password must be at least {MIN_PASSWORD_LENGTH} characters long.'
+	if len(password.encode()) > MAX_PASSWORD_BYTES:
+		return 'Password is too long.'
+	if username and password.strip().lower() == username.strip().lower():
+		return 'Password must differ from the username.'
+	return None
+
+
 def legacy_sha512(value, salt):
 	return sha512((value + salt).encode()).hexdigest()
 

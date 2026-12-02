@@ -205,7 +205,8 @@ def set_new_password(username, hashed_password, token):
 	(db, cursor) = connect()
 	# only codes issued by add_verify_code have an expiry, registration tokens cannot reset a password
 	cursor.execute('''
-		UPDATE users SET password = %s, token = NULL, token_expires_at = NULL, token_attempts = 0
+		UPDATE users SET password = %s, token = NULL, token_expires_at = NULL, token_attempts = 0,
+			session_version = session_version + 1
 		WHERE username = %s AND token = %s AND token_expires_at > NOW() AND token_attempts < %s
 	''', (hashed_password, username, token, RESET_CODE_MAX_ATTEMPTS))
 	success = cursor.rowcount > 0
@@ -234,6 +235,36 @@ def update_email_hash(user_id, hashed_email):
 	db.commit()
 	cursor.close()
 	db.close()
+
+def get_session_state(user_id):
+	"""(session_version, verified, banned) of a user, None if the user does not exist."""
+	(db, cursor) = connect()
+	try:
+		cursor.execute("SELECT session_version, verified, token = '_banned_' FROM users WHERE id = %s", (user_id,))
+		return cursor.fetchone()
+	finally:
+		cursor.close()
+		db.close()
+
+def bump_session_version(user_id):
+	"""Invalidate every existing session of the user."""
+	(db, cursor) = connect()
+	try:
+		cursor.execute("UPDATE users SET session_version = session_version + 1 WHERE id = %s", (user_id,))
+		db.commit()
+	finally:
+		cursor.close()
+		db.close()
+
+def delete_unverified_user(username, token):
+	"""Remove an account whose registration could not be completed (verification email not sent)."""
+	(db, cursor) = connect()
+	try:
+		cursor.execute("DELETE FROM users WHERE username = %s AND token = %s AND verified = false", (username, token))
+		db.commit()
+	finally:
+		cursor.close()
+		db.close()
 
 def is_password_login_enabled(user_id):
 	"""Check whether the user may log in with a password (SSO-only accounts may not)."""
@@ -440,7 +471,7 @@ def ban_user(userid):
 	"""Ban a user."""
 	#set a verified to false and token to "_banned_"
 	(db, cursor) = connect()
-	cursor.execute('UPDATE users SET verified = false, token = %s WHERE id = %s', ("_banned_", userid))
+	cursor.execute('UPDATE users SET verified = false, token = %s, session_version = session_version + 1 WHERE id = %s', ("_banned_", userid))
 	db.commit()
 	cursor.close()
 	db.close()

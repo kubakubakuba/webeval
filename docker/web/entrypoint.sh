@@ -89,6 +89,23 @@ for migration in /docker-init/migrations/*.sql; do
 done
 (cd /app && PYTHONPATH=/app python /docker-init/migrate_password_hashes.py)
 
+# tables and columns added by migrations belong to $POSTGRES_USER, the application user needs access
+PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -q -h "$DB_HOST" -p "$DB_PORT" -U "$POSTGRES_USER" -d "$DB_DATABASE" \
+	-v app_user="$DB_USER" <<-'EOSQL'
+	GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO :"app_user";
+	GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO :"app_user";
+EOSQL
+
+# the evaluator container connects with its own restricted role (queue and results only)
+if [ -n "$EVAL_DB_USER" ] && [ -n "$EVAL_DB_PASSWORD" ]; then
+	echo "Creating evaluator database user '$EVAL_DB_USER'..."
+	PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -q -h "$DB_HOST" -p "$DB_PORT" -U "$POSTGRES_USER" -d "$DB_DATABASE" \
+		-v eval_user="$EVAL_DB_USER" -v eval_password="$EVAL_DB_PASSWORD" -v db_name="$DB_DATABASE" \
+		-f /docker-init/eval_role.sql
+else
+	echo "WARNING: EVAL_DB_USER / EVAL_DB_PASSWORD not set, the evaluator cannot connect"
+fi
+
 # Create .env file with environment variables
 cat > /app/.env <<EOF
 DB_USER=$DB_USER
@@ -108,9 +125,6 @@ BASE_URL=$BASE_URL
 TEMPLATES_DIR=$TEMPLATES_DIR
 TASKS_DIR=$TASKS_DIR
 EOF
-
-# Disable SSL mode for internal docker communication
-sed -i "s/'sslmode': 'require'/'sslmode': 'disable'/g" /app/db.py
 
 echo "Starting web server..."
 exec gunicorn -w 3 -b 0.0.0.0:8000 \

@@ -6,6 +6,7 @@ Handles SSO login, account linking, and callback processing.
 from flask import Blueprint, redirect, url_for, session, request, render_template, current_app
 from authlib.integrations.flask_client import OAuth
 import db
+from auth import start_session
 import os
 from datetime import datetime, timezone
 
@@ -86,8 +87,8 @@ def sso_callback():
 			return _handle_sso_login(sso_username, full_name, given_name, family_name)
 	
 	except Exception as e:
-		current_app.logger.error(f"SSO callback error: {str(e)}")
-		return render_template('error.html', error=f'SSO authentication failed: {str(e)}'), 500
+		current_app.logger.exception("SSO callback error")
+		return render_template('error.html', error='SSO authentication failed, please try again.'), 500
 
 
 def _handle_sso_login(sso_username, full_name, given_name, family_name):
@@ -115,12 +116,7 @@ def _handle_sso_login(sso_username, full_name, given_name, family_name):
 		if not verified:
 			return render_template('error.html', error='Your account is not verified'), 403
 		
-		# Set session
-		session['logged_in'] = True
-		session['user_id'] = user_id
-		session['username'] = username
-		session['login_method'] = 'sso'
-		
+		start_session(user_id, username, 'sso')
 		return redirect('/')
 	
 	else:
@@ -189,7 +185,7 @@ def sso_account_selector():
 						 sessions=session)
 
 
-@sso_bp.route('/select-account/<user_id>')
+@sso_bp.route('/select-account/<user_id>', methods=['POST'])
 def sso_select_account(user_id):
 	"""Select an account from the account selector."""
 	accounts_data = session.get('sso_accounts')
@@ -210,15 +206,8 @@ def sso_select_account(user_id):
 	if not selected_account['verified']:
 		return render_template('error.html', error='Selected account is not verified'), 403
 	
-	# Set session
-	session['logged_in'] = True
-	session['user_id'] = user_id
-	session['username'] = selected_account['username']
-	session['login_method'] = 'sso'
-	
-	# Clear temporary SSO data
-	session.pop('sso_accounts', None)
-	
+	# also drops the temporary SSO data (sso_accounts)
+	start_session(user_id, selected_account['username'], 'sso')
 	return redirect('/')
 
 

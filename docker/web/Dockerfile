@@ -33,6 +33,7 @@ COPY docker/webeval_schema.sql /docker-init/schema.sql
 COPY docker/webeval_sample_data.sql /docker-init/sample_data.sql
 COPY scripts/migrations/ /docker-init/migrations/
 COPY scripts/migrate_password_hashes.py /docker-init/migrate_password_hashes.py
+COPY scripts/sql/eval_role.sql /docker-init/eval_role.sql
 
 RUN mkdir -p /docker-init/data
 
