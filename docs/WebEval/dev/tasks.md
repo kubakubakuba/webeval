@@ -12,15 +12,18 @@ Each task is defined by a single `.toml` file. The file should be located inside
 
 ## Task file structure
 
-The task file is a `.toml` file that contains the following fields.
+The task file is a `.toml` file that contains the following fields. The admin panel's task editor
+checks them before saving (required fields and their types, `score.testcase` naming one of the
+testcases, unique testcase names); an invalid file on disk makes the task unavailable.
 
 - `[task]`
 	- `name` - the name of the task
-	- `template` - path to a .S or .c file, that will be used as a template for the task
+	- `template` - name of a .S or .c file in the templates directory (`TEMPLATES_DIR`), used as the starting code of the editor
 	- `description` - the description of the task, can be styled using markdown, MathJax can also be used
 	- `c_solution` - (optional), if set to true, the task is set to be solved in C, `Makefile` and file to be present during compile time may be needed.
 	- `cache_max_size` - (optional), if set to some int number, sets the maximum size of the cache in the simulator (activates the cache settings in the evaluator)
 	- `submit_start` and `submit_end` - (optional), if set to a timestamp in a format of `2024-01-01T00:00:00Z` (UTC) the task will be available for submission only in the given time frame. This applies to the web form, both APIs and Git submissions alike; a malformed timestamp rejects all submissions to the task.
+	- `scoreboard_freeze` and `scoreboard_unfreeze` - (optional), timestamps in the same format. From `scoreboard_freeze` the scoreboards show students only the results of submissions uploaded before that time; from `scoreboard_unfreeze` (if set) the current results again. Administrators always see the current results.
 	- `max_source_bytes` - (optional), maximum size of a submitted source in bytes. Defaults to `MAX_SOURCE_BYTES` from `.env` (64 KiB) and can never exceed `MAX_REQUEST_BYTES` (1 MiB).
 
 - `[arguments]`
@@ -44,6 +47,8 @@ vect_10 = "[random.randint(0, 100) for _ in range(10)]"
 vect_10_s = "sorted(vect_10)"
 ```
 Where variables are defined by python functions.
+
+Each value is a single Python expression. Expressions are evaluated in the evaluator's sandbox (no files, no network), in the order they are written, and may use earlier variables, the `random` module and `range`, `sorted`, `list`, `int`, `len`, `min`, `max`, `abs`. Names and attributes starting with `__`, attributes starting with `_`, `format`, `open`, `eval` and similar are rejected. A value must be a number, a string, a boolean or a (nested) list of those. All expressions of a task together must finish within 10 seconds. A variable whose expression fails is replaced by the string `ERROR_<name>`, so its testcases fail visibly.
 
 To use the variables in a testcase, surround it by <span v-pre>`{{$` and `$}}`</span>:
 ```toml

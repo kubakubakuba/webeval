@@ -4,37 +4,42 @@ import json
 import hashlib
 import toml
 import requests
-import db
+from store import users
 import submission_policy
 from ratelimit import limiter, API_LIMIT
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
+import settings
 import urllib.parse
 
 git_bp = Blueprint('git', __name__)
 limiter.limit(API_LIMIT)(git_bp)
 
-GIT_MAPPING = {}
-GIT_CONFIG_PATH = None
-
 FETCH_TIMEOUT = (5, 10) # connect, read seconds
 
-def init_git(config_dir):
-	global GIT_MAPPING, GIT_CONFIG_PATH
+def load_mapping(config_dir):
+	"""Read CONFIG_DIR/git_mapping.toml (project -> user mapping, tasks, tokens); {} if missing or invalid."""
+	path = os.path.join(config_dir, 'git_mapping.toml')
 
-	GIT_CONFIG_PATH = os.path.join(config_dir, 'git_mapping.toml')
+	if not os.path.exists(path):
+		print(f" [GIT] Warning: Configuration file not found at {path}")
+		return {}
+	try:
+		with open(path) as f:
+			mapping = toml.load(f)
+		print(f" [GIT] Loaded mapping from {path}")
+		return mapping
+	except Exception as e:
+		print(f" [GIT] Error loading mapping: {e}")
+		return {}
 
-	if os.path.exists(GIT_CONFIG_PATH):
-		try:
-			with open(GIT_CONFIG_PATH) as f:
-				GIT_MAPPING = toml.load(f)
-			print(f" [GIT] Loaded mapping from {GIT_CONFIG_PATH}")
-		except Exception as e:
-			print(f" [GIT] Error loading mapping: {e}")
-	else:
-		print(f" [GIT] Warning: Configuration file not found at {GIT_CONFIG_PATH}")
+def init_git(app):
+	app.extensions['git_mapping'] = load_mapping(app.config['CONFIG_DIR'])
+
+def mapping():
+	return current_app.extensions.get('git_mapping', {})
 
 def verify_signature(req):
-	secret = os.getenv('GIT_WEBHOOK_SECRET')
+	secret = settings.get('GIT_WEBHOOK_SECRET')
 	if not secret:
 		print(" [GIT] Error: GIT_WEBHOOK_SECRET not set in .env")
 		return False
@@ -57,7 +62,7 @@ def verify_signature(req):
 	return False
 
 def get_task_id_for_path(file_path):
-	tasks = GIT_MAPPING.get('tasks', [])
+	tasks = mapping().get('tasks', [])
 
 	for task in tasks:
 		if task['path'] == file_path:
@@ -66,7 +71,7 @@ def get_task_id_for_path(file_path):
 	return None
 
 def get_token(namespace):
-	for t in GIT_MAPPING.get('tokens', []):
+	for t in mapping().get('tokens', []):
 		if t.get("name") == namespace:
 			return t.get("token")
 	return None
@@ -74,7 +79,7 @@ def get_token(namespace):
 def auth_headers(url, token):
 	if "gitlab" in url:
 		return {'Authorization': f"Bearer {token}", 'PRIVATE-TOKEN': token or ''}
-	return {'Authorization': f"token {os.getenv('GITHUB_TOKEN')}"}
+	return {'Authorization': f"token {settings.get('GITHUB_TOKEN')}"}
 
 def http_get(url, token, max_bytes):
 	"""GET with timeouts and a hard size limit. Returns the body as text or None."""
@@ -102,15 +107,15 @@ def resolve_project(data):
 	Returns (username, project_id, repo_full_name, token) or None. Either an explicit
 	[[projects]] allowlist is used, or the project is looked up at the provider and must
 	belong to the configured [org] namespace; the payload's repository name is never trusted."""
-	project_data = data.get('project') or {}
-	repo_data = data.get('repository') or {}
+	project_data = data.get('project') if isinstance(data.get('project'), dict) else {}
+	repo_data = data.get('repository') if isinstance(data.get('repository'), dict) else {}
 	project_id = data.get('project_id') or project_data.get('id') or repo_data.get('id')
 
 	if not isinstance(project_id, int):
 		return None
 
-	org = GIT_MAPPING.get('org', {})
-	projects = GIT_MAPPING.get('projects', [])
+	org = mapping().get('org', {})
+	projects = mapping().get('projects', [])
 
 	if projects:
 		for p in projects:
@@ -120,7 +125,7 @@ def resolve_project(data):
 		return None
 
 	namespace = org.get('namespace')
-	api_template = GIT_MAPPING.get('config', {}).get('project_api_url')
+	api_template = mapping().get('config', {}).get('project_api_url')
 	if not namespace or not api_template:
 		print(" [GIT] Error: neither [[projects]] nor [org] namespace + [config] project_api_url configured")
 		return None
@@ -142,7 +147,7 @@ def resolve_project(data):
 	return (f"{project['path']}{org.get('postfix', '')}", project_id, project.get('path_with_namespace'), token)
 
 def fetch_file_content(repo_full_name, commit_sha, file_path, project_id, token):
-	template = GIT_MAPPING.get('config', {}).get('url_template')
+	template = mapping().get('config', {}).get('url_template')
 
 	if not template:
 		print(" [GIT] Error: 'url_template' missing in git_mapping.toml")
@@ -157,11 +162,11 @@ def fetch_file_content(repo_full_name, commit_sha, file_path, project_id, token)
 	)
 
 	# the policy applies the task's own (smaller or equal) limit afterwards
-	return http_get(url, token, submission_policy.MAX_REQUEST_BYTES)
+	return http_get(url, token, settings.get('MAX_CONTENT_LENGTH'))
 
 def process_submission_logic(username, task_id, code):
 	try:
-		user_id = db.get_user_id_by_username(username)
+		user_id = users.id_by_username(username)
 		if not user_id:
 			return False, f'User {username} not found'
 
@@ -182,10 +187,10 @@ def handle_webhook():
 		return jsonify({'error': 'Invalid signature or secret not configured'}), 401
 
 	data = request.get_json(silent=True)
-	if not data:
+	if not isinstance(data, dict) or not data:
 		return jsonify({'message': 'No JSON data'}), 400
 
-	if 'commits' not in data:
+	if not isinstance(data.get('commits'), list):
 		return jsonify({'message': 'Event ignored (not a push)'}), 200
 
 	commit_sha = data.get('after')
@@ -201,8 +206,11 @@ def handle_webhook():
 	# evaluate only the state at the pushed head, once per changed task file
 	changed_files = []
 	for commit in data['commits']:
-		for file_path in commit.get('added', []) + commit.get('modified', []):
-			if file_path not in changed_files and get_task_id_for_path(file_path):
+		if not isinstance(commit, dict):
+			continue
+		paths = (commit.get('added') or []) + (commit.get('modified') or [])
+		for file_path in paths:
+			if isinstance(file_path, str) and file_path not in changed_files and get_task_id_for_path(file_path):
 				changed_files.append(file_path)
 
 	results = []

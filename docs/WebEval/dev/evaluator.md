@@ -8,7 +8,7 @@ outline: deep
 
 - `qtrvsim_cli` executable is needed to be installed and be present in the system PATH.
 - `Python 3.11`
-	- `psycopg2` module
+	- `psycopg` (3) module
 	- `markdown` module
 	- `toml` module
 
@@ -22,39 +22,56 @@ The main evaluation is handled by a python wrapper for QtRVSim called [`evaluato
 
 The evaluation process is as follows:
 
-1. Fetch submissions
+1. Claim a submission
 
-Submissions are fetched from the database. The evaluator fetches a number of submissions from the database.
+The evaluator claims the oldest queued submission (`webeval_common.queue.claim_next`). The claim is
+a lease: if the evaluator dies, the submission is claimed again once the lease expires, so several
+evaluators can run at the same time and none of them takes a submission another one is working on.
 
 2. Evaluation
 
-For each submission fetched, it is evaluated according to the task definition file (as described in the [Task creation](./tasks) section).
+The submission is evaluated according to the task definition file (as described in the
+[Task creation](./tasks) section).
 
 3. Database update
 
-The evaluation results are saved in the database.
+The result, score and log are stored on the submission, and the user's last and best submission
+are updated, in one transaction (`webeval_common.queue.finalize`). See [Database](./database).
+
+New submissions wake the evaluator up immediately (PostgreSQL `LISTEN/NOTIFY`).
 
 :::info
-The evaluation process takes place in `/tmp/qtrvsim_web_eval/` folder, each submission is being evaluated in a seperate folder with the `pid` of the evaluator process.
+Every submission is evaluated in its own new directory under `JOB_ROOT` (default `/tmp/qtrvsim_web_eval/`),
+mounted as `/work` in the bubblewrap sandbox and removed afterwards.
 :::
+
+### Sandbox
+
+`make`, the compilers and `qtrvsim_cli` run in bubblewrap (`evaluator/sandbox.py`): new user, PID,
+network and IPC namespaces, no capabilities, read-only `/usr`, an empty environment, resource
+limits, and only the job directory writable. A seccomp filter (`evaluator/seccomp_filter.py`)
+additionally refuses system calls the tools never need: namespaces and mounts, `ptrace`, kernel
+keyrings, BPF, perf events, `io_uring`, kernel modules, clock and host settings. Calls through
+another ABI (32-bit `int 0x80`, x32) end the process. The filter exists for x86_64 and aarch64;
+on other machines the evaluator refuses to start unless `SANDBOX_SECCOMP=0` is set.
+
+Stored evaluation logs are limited to `EVAL_MAX_LOG_CHARS` (256 Ki characters); a longer log keeps
+its beginning and its end.
 
 ## Evaluator results
 
 | Code | Name | Description |
 |------|------|-------------|
-| -1   | Pending | The evaluation is still in progress. |
+| -1   | Pending | The submission is queued or being evaluated. |
 | 0    | Accepted | The solution is correct. |
-| 2    | Timeout | The solution has exceeded the time limit. |
-| 3    | Cache error | The solution has failed to compile. |
+| 1    | Rejected | A testcase produced a wrong result. |
+| 2    | Timeout | The solution has exceeded the time or cycle limit. |
+| 3    | Cache error | The `#pragma cache:` line is missing or invalid. |
 | 4    | Make error | The solution has failed to compile. |
-| 5    | Assembly error | The solution has failed to compile. |
+| 5    | Assembly error | The solution has failed to assemble. |
 | 99   | Internal evaluator error | The evaluator has encountered an internal error. |
-| 100  | Score reset by admin | The score has been reset by an admin. |
-| Other| Rejected | The solution is incorrect. |
 
-:::info
-Note that this is the exact definition of result codes as defined in [`web/templates/task.html`](https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/blob/main/web/templates/task.html?ref_type=heads), some of these codes are directly returned by the evaluator, some are set by the web application.
-:::
+The codes are defined in `webeval_common.queue.ResultCode`.
 
 ## Evaluation with Python
 

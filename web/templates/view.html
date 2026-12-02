@@ -40,19 +40,6 @@
 {% endblock content %}
 
 {% block cmirror %}
-	<script>
-		let submissionContent = {{submission_code|tojson}};
-
-		let editor = CodeMirror(document.getElementById("codeMirror"), {
-			lineNumbers: true,
-			mode: "gas",
-			lineWrapping: true,
-			viewportMargin: Infinity,
-			value: submissionContent,
-			readOnly: true,
-			{% if user_theme and user_theme != 'default' %}theme: "{{ user_theme }}"{% endif %}
-		});
-
-		editor.setSize("auto", "auto");
-	</script>
+	<script type="application/json" id="page-data">{{ {"theme": user_theme, "submission_code": submission_code} | tojson }}</script>
+	<script defer src="{{ url_for('static', filename='js/view.js') }}"></script>
 {% endblock %}

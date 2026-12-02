@@ -1,23 +1,33 @@
---
+"""Baseline: the schema in production before the 2026 security work (commit ea811f2).
+
+An existing database at this state is adopted with `python -m webeval_common.migrate stamp 0001`
+(see the deployment notes in scripts/README.md); a new database is created by upgrading from zero.
+The SQL is kept verbatim so it matches production exactly.
+
+Revision ID: 0001
+Revises:
+"""
+from alembic import op
+
+revision = "0001"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+SCHEMA = r"""
 -- PostgreSQL database schema for QtRVSim Web Evaluation
 -- Using UUID for user IDs to prevent user enumeration
---
 
 -- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
---
 -- Table: users
---
 CREATE TABLE users (
     id uuid DEFAULT uuid_generate_v4() NOT NULL,
     email character varying(255) NOT NULL,
     password character varying(255) NOT NULL,
     salt character varying(255) NOT NULL,
     token character varying(255),
-    token_expires_at timestamp with time zone,
-    token_attempts integer NOT NULL DEFAULT 0,
-    session_version integer NOT NULL DEFAULT 0,
     verified boolean NOT NULL DEFAULT false,
     username character varying(255) NOT NULL,
     admin boolean NOT NULL DEFAULT false,
@@ -48,9 +58,7 @@ COMMENT ON COLUMN users.sso_identifier IS 'Unique identifier from SSO provider (
 COMMENT ON COLUMN users.sso_linked_at IS 'Timestamp when SSO was linked to this account';
 COMMENT ON COLUMN users.password_login_enabled IS 'Whether password-based login is allowed (false for SSO-only accounts)';
 
---
 -- Table: tasks
---
 CREATE TABLE tasks (
     id integer NOT NULL,
     name character varying(255) NOT NULL,
@@ -72,9 +80,7 @@ CREATE SEQUENCE tasks_id_seq
 ALTER SEQUENCE tasks_id_seq OWNED BY tasks.id;
 ALTER TABLE ONLY tasks ALTER COLUMN id SET DEFAULT nextval('tasks_id_seq'::regclass);
 
---
 -- Table: results
---
 CREATE TABLE results (
     userid uuid NOT NULL,
     taskid integer NOT NULL,
@@ -93,9 +99,7 @@ CREATE TABLE results (
 CREATE INDEX idx_results_userid ON results(userid);
 CREATE INDEX idx_results_taskid ON results(taskid);
 
---
 -- Table: submissions
---
 CREATE TABLE submissions (
     id integer NOT NULL,
     userid uuid NOT NULL,
@@ -122,9 +126,7 @@ CREATE INDEX idx_submissions_userid ON submissions(userid);
 CREATE INDEX idx_submissions_taskid ON submissions(taskid);
 CREATE INDEX idx_submissions_evaluated ON submissions(evaluated);
 
---
 -- Table: submission_statistics
---
 CREATE TABLE submission_statistics (
     userid uuid NOT NULL,
     taskid integer NOT NULL,
@@ -139,9 +141,7 @@ CREATE TABLE submission_statistics (
 CREATE INDEX idx_submission_statistics_userid ON submission_statistics(userid);
 CREATE INDEX idx_submission_statistics_taskid ON submission_statistics(taskid);
 
---
 -- Trigger function to update submission statistics
---
 CREATE OR REPLACE FUNCTION update_submission_statistics()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -160,9 +160,7 @@ CREATE TRIGGER trigger_update_submission_statistics
     FOR EACH ROW
     EXECUTE FUNCTION update_submission_statistics();
 
---
 -- Trigger function to update best score
---
 CREATE OR REPLACE FUNCTION update_best_score()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -181,9 +179,7 @@ CREATE TRIGGER trigger_update_best_score
     FOR EACH ROW
     EXECUTE FUNCTION update_best_score();
 
---
 -- Trigger function to update timestamp
---
 CREATE OR REPLACE FUNCTION update_timestamp()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -197,9 +193,7 @@ CREATE TRIGGER trigger_update_results_timestamp
     FOR EACH ROW
     EXECUTE FUNCTION update_timestamp();
 
---
 -- Table: api_keys
---
 CREATE TABLE api_keys (
     id integer NOT NULL,
     key character varying(64) NOT NULL,
@@ -225,13 +219,15 @@ ALTER TABLE ONLY api_keys ALTER COLUMN id SET DEFAULT nextval('api_keys_id_seq':
 
 CREATE INDEX idx_api_keys_key ON api_keys(key);
 CREATE INDEX idx_api_keys_active ON api_keys(active);
+"""
 
---
--- Permissions
---
-ALTER TABLE users OWNER TO qtrvsim;
-ALTER TABLE tasks OWNER TO qtrvsim;
-ALTER TABLE results OWNER TO qtrvsim;
-ALTER TABLE submissions OWNER TO qtrvsim;
-ALTER TABLE submission_statistics OWNER TO qtrvsim;
-ALTER TABLE api_keys OWNER TO qtrvsim;
+
+def upgrade():
+	op.execute(SCHEMA)
+
+
+def downgrade():
+	op.execute("""
+		DROP TABLE IF EXISTS api_keys, submission_statistics, submissions, results, tasks, users CASCADE;
+		DROP FUNCTION IF EXISTS update_submission_statistics(), update_best_score(), update_timestamp();
+	""")

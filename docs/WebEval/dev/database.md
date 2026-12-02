@@ -4,150 +4,122 @@ outline: deep
 
 # Database
 
-Here we show the schema that is used in the Web Evaluator application. Is is a PostgreSQL database, using some of PSQL triggers and functions.
+WebEval uses PostgreSQL. The schema is created and changed by Alembic migrations in
+[`common/webeval_common/migrations`](https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/tree/main/common/webeval_common/migrations),
+and the same schema is described by the SQLAlchemy models in
+[`common/webeval_common/models.py`](https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/blob/main/common/webeval_common/models.py).
+The test suite fails when the two disagree.
 
-:::info
-The databse schema is stored in [`scripts/qtrvsim_web_eval.sql`](https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/blob/main/scripts/qtrvsim_web_eval.sql?ref_type=heads) file.
-:::
-
-## Tables
-
-### public.results
-
-| Column       | Data Type                 | Constraints                       |
-|--------------|---------------------------|-----------------------------------|
-| userid       | bigint                    | NOT NULL                          |
-| taskid       | bigint                    | NOT NULL                          |
-| result_file  | text                      |                                   |
-| last_source  | text                      |                                   |
-| best_source  | text                      |                                   |
-| score_last   | integer                   | DEFAULT '-1'                      |
-| score_best   | integer                   | DEFAULT '-1'                      |
-| time         | timestamp with time zone  | DEFAULT CURRENT_TIMESTAMP         |
-| result       | smallint                  | DEFAULT '-1'                      |
-
-### public.submissions
-
-| Column    | Data Type                 | Constraints                       |
-|-----------|---------------------------|-----------------------------------|
-| id        | integer                   | NOT NULL, PRIMARY KEY             |
-| userid    | integer                   | NOT NULL                          |
-| taskid    | integer                   | NOT NULL                          |
-| file      | text                      |                                   |
-| evaluated | boolean                   | DEFAULT false                     |
-| time      | timestamp with time zone  | DEFAULT CURRENT_TIMESTAMP         |
-
-### public.tasks
-
-| Column    | Data Type          | Constraints                       |
-|-----------|--------------------|-----------------------------------|
-| id        | integer            | NOT NULL, PRIMARY KEY             |
-| name      | varchar(64)        | NOT NULL                          |
-| path      | varchar(256)       | NOT NULL                          |
-| available | boolean            | DEFAULT true                      |
-| sequence  | integer            | DEFAULT 0                         |
-
-### public.users
-
-| Column        | Data Type          | Constraints                       |
-|---------------|--------------------|-----------------------------------|
-| id            | integer            | NOT NULL, PRIMARY KEY             |
-| email         | varchar(128)       | NOT NULL                          |
-| password      | varchar(128)       | NOT NULL                          |
-| salt          | varchar(128)       | NOT NULL                          |
-| token         | varchar(128)       | DEFAULT NULL                      |
-| verified      | boolean            | DEFAULT false                     |
-| username      | varchar(128)       | NOT NULL                          |
-| admin         | boolean            | DEFAULT false                     |
-| display_name  | varchar(64)        |                                   |
-| country       | varchar(128)       |                                   |
-| organization  | varchar(256)       |                                   |
-| group         | varchar(128)       |                                   |
-| visibility    | integer            | DEFAULT 0                         |
-
-## Functions
-
-### public.delete_evaluated_submission
-
-```sql
-CREATE FUNCTION public.delete_evaluated_submission() RETURNS trigger
-    LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF NEW.evaluated = TRUE THEN
-    DELETE FROM submissions WHERE id = NEW.id;
-    RETURN NULL;
-  ELSE
-    RETURN NEW;
-  END IF;
-END;
-$$;
-
+```sh
+python -m webeval_common.migrate --env-file .env upgrade   # bring a database to the current schema
+python -m webeval_common.migrate --env-file .env current   # show its revision
+python -m webeval_common.migrate --env-file .env check     # models == migrated schema?
 ```
 
-### public.update_best_score
+A database created by the old SQL schema files (before Alembic) is adopted with
+`python -m webeval_common.migrate adopt` and then upgraded; `scripts/migrate_database.sh` and the
+Docker entrypoint do both.
 
-```sql
-CREATE FUNCTION public.update_best_score() RETURNS trigger
-    LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF NEW.score_best = -1 OR NEW.score_best = 0 OR (NEW.score_last <= NEW.score_best AND NEW.result = 0) THEN
-    NEW.score_best := NEW.score_last;
-    NEW.best_source := NEW.last_source;
-    RETURN NEW;
-  END IF;
-  RETURN NEW;
-END;
-$$;
+## Submissions and results
+
+Every upload (browser, user API, admin API, Git push) is one row in `submissions`. The row is the
+authoritative record of that upload: its source, its place in the evaluation queue and, once
+evaluated, its result. `results` only points to two of these rows per user and task:
 
 ```
-
-### public.update_results_timestamp
-
-```sql
-CREATE FUNCTION public.update_results_timestamp() RETURNS trigger
-    LANGUAGE plpgsql
-AS $$
-BEGIN
-  UPDATE results
-  SET time = CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Prague'
-  WHERE userid = NEW.userid AND taskid = NEW.taskid;
-  RETURN NEW;
-END;
-$$;
-
+results (userid, taskid)
+   ├── last_submission_id ──> submissions: the newest upload (may still be pending)
+   └── best_submission_id ──> submissions: the accepted upload with the lowest score
 ```
 
-## Triggers
+Because the score, the log and the source are always read from the same row, the best score is
+always shown and downloaded with the source that earned it.
 
-### after_submission_update on public.submissions
+### submissions
 
-```sql
-CREATE TRIGGER after_submission_update
-AFTER UPDATE ON public.submissions
-FOR EACH ROW
-WHEN ((OLD.evaluated IS DISTINCT FROM NEW.evaluated) AND (NEW.evaluated = TRUE))
-EXECUTE FUNCTION public.delete_evaluated_submission();
+| Column            | Type        | Description |
+|-------------------|-------------|-------------|
+| id                | serial      | submission number (shown to users in error messages) |
+| userid, taskid    |             | who and which task |
+| file              | text        | the source; `NULL` after the retention removed it |
+| time              | timestamptz | upload time (shown as "Submission time") |
+| status            | varchar     | `queued`, `running`, `done` or `superseded` |
+| result            | integer     | result code (below), set when `done` |
+| score             | integer     | score of an accepted solution (lower is better), otherwise `NULL` |
+| log               | text        | evaluation log shown to the user |
+| attempts          | integer     | how many times an evaluator claimed it |
+| claimed_by        | varchar     | evaluator (`host:pid`) holding the claim |
+| lease_expires_at  | timestamptz | the claim is void after this time |
+| started_at, finished_at | timestamptz | evaluation times |
 
-```
+Status changes:
 
-### update_best_score_trigger on public.results
+- `queued`: waiting for an evaluator. A new upload of the same task while the previous one is
+  still queued marks the previous one `superseded`; superseded submissions are never evaluated.
+- `running`: claimed by an evaluator (`SELECT ... FOR UPDATE SKIP LOCKED`), so several evaluators
+  never take the same submission. When the evaluator dies, the claim expires after
+  `EVAL_LEASE_SECONDS` (default 900) and another evaluator takes the submission again; after
+  3 attempts it is finished with result 99.
+- `done`: the result, score, log and the `results` pointers are written in one transaction.
 
-```sql
-CREATE TRIGGER update_best_score_trigger
-BEFORE INSERT OR UPDATE ON public.results
-FOR EACH ROW
-EXECUTE FUNCTION public.update_best_score();
+New uploads wake the evaluators up with `NOTIFY webeval_queue`; they also poll the queue every
+`EVAL_POLL_SECONDS` (default 30).
 
-```
+### Result codes
 
-### update_results_after_insert on public.submissions
+| Code | Meaning |
+|------|---------|
+| -1   | pending: not stored, reported by the application for queued and running submissions |
+| 0    | accepted |
+| 1    | wrong result in a testcase |
+| 2    | timeout or cycle limit |
+| 3    | missing or invalid `#pragma cache:` line |
+| 4    | `make` failed |
+| 5    | assembly error |
+| 99   | internal evaluator error |
 
-```sql
-CREATE TRIGGER update_results_after_insert
-AFTER INSERT ON public.submissions
-FOR EACH ROW
-EXECUTE FUNCTION public.update_results_timestamp();
+The codes are defined in `webeval_common.queue.ResultCode`.
 
-```
+### results
+
+| Column             | Description |
+|--------------------|-------------|
+| userid, taskid     | primary key |
+| last_submission_id | the newest upload |
+| best_submission_id | the best accepted submission; cleared by the admin actions "reset results" and "re-evaluate" |
+
+### Retention
+
+The evaluator removes the source and the log of submissions that are older than
+`SOURCE_RETENTION_DAYS` (default 365, `0` keeps everything) and are neither the last nor the
+best submission of their user and task. Their result, score and times are kept. It runs once an hour.
+
+### submission_statistics
+
+Number of uploads and the first and last upload time per user and task, kept up to date by the
+`trigger_update_submission_statistics` trigger on `submissions` (also counts superseded uploads).
+
+## Other tables
+
+| Table      | Contents |
+|------------|----------|
+| users      | accounts; `password` and `email` are Argon2id hashes, `session_version` revokes sessions, SSO link columns, `hidden_from_scoreboard` (set in the admin panel) |
+| tasks      | task id, name, task file name (in `TASKS_DIR`), availability and order |
+| api_keys   | administrator API keys, stored as SHA-256 digests |
+| app_settings | application-wide switches as JSON values by key, e.g. `submissions_disabled`; who changed them and when |
+| rate_limits | rate limit counters of the web application, shared by its workers (an `UNLOGGED` table: a database crash only resets the limits) |
+| evaluator_heartbeats | evaluator processes (`host:pid`): when they started and were last seen, how many submissions they evaluated; removed after a week without a sign of life |
+| audit_log  | every state-changing request to the admin panel and the admin API: time, actor, action (route), target, request details and response status, client address |
+
+The audit log stores form values longer than 200 characters only as their length and SHA-256
+digest (task files, templates), so it does not keep copies of the edited files.
+
+`app_settings` and `users.hidden_from_scoreboard` replace the files the old installation kept in
+`web/config/` (`.submit.disable`, `filter/<username>`). They are imported once, at the first start
+of the application after the upgrade, and the files are not read afterwards.
+
+## Database users
+
+- The application user (`DB_USER`) owns the tables and runs the migrations.
+- The evaluator user (`EVAL_DB_USER`, `scripts/sql/eval_role.sql`) can only read `tasks`, read and
+  update `submissions`, read and write `results`, and maintain `evaluator_heartbeats`.

@@ -1,0 +1,134 @@
+{% extends "base_wide.html" %}
+
+{% block title %}
+Evaluation queue - Admin Panel
+{% endblock title %}
+
+{% block content %}
+	<a href="/admin" class="back-link">
+		<svg width="20" height="20" style="vertical-align: middle; margin-right: 5px;">
+			<use href="/static/sprites.svg#back"></use>
+		</svg>
+		Back to Admin Panel
+	</a>
+
+	<h2>Evaluation queue</h2>
+	{% if message %}
+		<div class="alert alert-info">{{ message }}</div>
+	{% endif %}
+
+	<div class="row g-3 mb-4">
+		<div class="col-md-3"><div class="card"><div class="card-body">
+			<div class="text-muted">Waiting</div>
+			<div class="fs-3" id="queued-count">{{ queue.queued }}</div>
+			{% if queue.oldest_queued %}<div class="small text-muted">oldest for {{ (queue.waiting_seconds // 60) | int }} min {{ (queue.waiting_seconds % 60) | int }} s</div>{% endif %}
+		</div></div></div>
+		<div class="col-md-3"><div class="card"><div class="card-body">
+			<div class="text-muted">Being evaluated</div>
+			<div class="fs-3">{{ queue.running }}</div>
+		</div></div></div>
+		<div class="col-md-3"><div class="card"><div class="card-body">
+			<div class="text-muted">Evaluated in the last hour</div>
+			<div class="fs-3">{{ queue.finished_last_hour }}</div>
+			{% if queue.average_seconds is not none %}<div class="small text-muted">{{ '%.1f' | format(queue.average_seconds) }} s on average</div>{% endif %}
+		</div></div></div>
+		<div class="col-md-3"><div class="card"><div class="card-body">
+			<div class="text-muted">Evaluators running</div>
+			{% set alive = queue.evaluators | selectattr('alive') | list %}
+			<div class="fs-3 {% if not alive %}text-danger{% endif %}">{{ alive | length }}</div>
+			{% if not alive %}<div class="small text-danger">no evaluator is running, submissions are not evaluated</div>{% endif %}
+		</div></div></div>
+	</div>
+
+	<h4>Evaluators</h4>
+	<table class="table table-sm">
+		<thead><tr><th>Process</th><th>State</th><th>Started</th><th>Last seen</th><th>Evaluated</th></tr></thead>
+		<tbody>
+			{% for e in queue.evaluators %}
+				<tr>
+					<td><code>{{ e.worker }}</code></td>
+					<td>{% if e.alive %}<span class="text-success">running</span>{% else %}<span class="text-danger">stopped</span>{% endif %}</td>
+					<td>{{ e.started_at | localtime }}</td>
+					<td>{{ e.last_seen | localtime }}</td>
+					<td>{{ e.jobs_done }}</td>
+				</tr>
+			{% else %}
+				<tr><td colspan="5">No evaluator has reported yet.</td></tr>
+			{% endfor %}
+		</tbody>
+	</table>
+
+	<h4>Being evaluated</h4>
+	<table class="table table-sm">
+		<thead><tr><th>#</th><th>Task</th><th>User</th><th>Evaluator</th><th>Started</th><th>Lease until</th><th>Attempt</th></tr></thead>
+		<tbody>
+			{% for job in queue.running_jobs %}
+				<tr>
+					<td><a href="/submission/{{ job.id }}">{{ job.id }}</a></td>
+					<td>{{ job.name }}</td>
+					<td>{{ job.username }}</td>
+					<td><code>{{ job.claimed_by }}</code></td>
+					<td>{{ job.started_at | localtime }}</td>
+					<td>{{ job.lease_expires_at | localtime }}</td>
+					<td>{{ job.attempts }}</td>
+				</tr>
+			{% else %}
+				<tr><td colspan="7">Nothing is being evaluated.</td></tr>
+			{% endfor %}
+		</tbody>
+	</table>
+
+	<h4>Internal evaluator errors (last 7 days)</h4>
+	<table class="table table-sm">
+		<thead><tr><th>#</th><th>Task</th><th>User</th><th>Finished</th><th></th></tr></thead>
+		<tbody>
+			{% for job in queue.internal_errors %}
+				<tr>
+					<td><a href="/submission/{{ job.id }}">{{ job.id }}</a></td>
+					<td>{{ job.name }}</td>
+					<td>{{ job.username }}</td>
+					<td>{{ job.finished_at | localtime }}</td>
+					<td><a href="/task/{{ job.taskid }}/history?user={{ job.userid }}">history</a></td>
+				</tr>
+			{% else %}
+				<tr><td colspan="5">None.</td></tr>
+			{% endfor %}
+		</tbody>
+	</table>
+	{% if queue.internal_errors %}
+		<form method="post" action="/admin/queue/retry-errors/" class="mb-4">
+			<button class="btn btn-warning" type="submit" data-confirm="Evaluate the failed submissions again?">Retry the failed submissions</button>
+			<span class="text-muted small ms-2">only submissions that are still their user's last one</span>
+		</form>
+	{% endif %}
+
+	<h4>Re-evaluate a task</h4>
+	<p class="text-muted">After changing a task's testcases: every user's best submission (or the last one, without an accepted solution) is evaluated again and its result replaces the best one.</p>
+	<form method="post" action="/admin/queue/reevaluate-task/" class="row g-2 mb-4">
+		<div class="col-auto">
+			<select class="form-select" name="task_id" aria-label="Task">
+				{% for task in tasks %}<option value="{{ task.id }}">{{ task.name }}</option>{% endfor %}
+			</select>
+		</div>
+		<div class="col-auto">
+			<button class="btn btn-danger" type="submit" data-confirm="Evaluate all submissions of this task again? Scoreboards show the new results as they come in.">Re-evaluate</button>
+		</div>
+	</form>
+
+	<h4>Export results</h4>
+	<form method="get" action="/admin/export.csv" class="row g-2">
+		<div class="col-auto">
+			<select class="form-select" name="task" aria-label="Task">
+				<option value="">All tasks</option>
+				{% for task in tasks %}<option value="{{ task.id }}">{{ task.name }}</option>{% endfor %}
+			</select>
+		</div>
+		<div class="col-auto"><input class="form-control" name="group" placeholder="Study group (optional)"></div>
+		<div class="col-auto"><input class="form-control" name="organization" placeholder="Organization (optional)"></div>
+		<div class="col-auto form-check mt-2 ms-2">
+			<input class="form-check-input" type="checkbox" name="hidden" value="1" id="export-hidden">
+			<label class="form-check-label" for="export-hidden">include hidden users</label>
+		</div>
+		<div class="col-auto"><button class="btn btn-secondary" type="submit">Download CSV</button></div>
+	</form>
+{% endblock content %}

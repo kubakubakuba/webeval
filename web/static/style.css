@@ -773,3 +773,44 @@ html.dark-mode .codehilite .sx { color: #e6db74; } /* Literal.String.Other */
 html.dark-mode .codehilite .sr { color: #e6db74; } /* Literal.String.Regex */
 html.dark-mode .codehilite .s1 { color: #e6db74; } /* Literal.String.Single */
 html.dark-mode .codehilite .ss { color: #e6db74; } /* Literal.String.Symbol */
+
+/* links back to the parent page */
+.back-link {
+	display: inline-flex;
+	align-items: center;
+	margin-bottom: 20px;
+	color: var(--link-color);
+	text-decoration: none;
+}
+.back-link:hover {
+	text-decoration: underline;
+}
+
+/* submission diff */
+.diff {
+	font-family: monospace;
+	font-size: 0.9em;
+	white-space: pre-wrap;
+	word-break: break-all;
+	border: 1px solid #ddd;
+	border-radius: 4px;
+	padding: 8px 0;
+}
+.diff div { padding: 0 8px; min-height: 1.2em; }
+.diff .added { background-color: #e6ffec; }
+.diff .removed { background-color: #ffebe9; }
+.diff .hunk { color: #6f42c1; background-color: #f6f8fa; }
+.diff .meta { color: #666; font-weight: bold; }
+html.dark-mode .diff { border-color: #444; }
+html.dark-mode .diff .added { background-color: #1f3d2a; }
+html.dark-mode .diff .removed { background-color: #4a2125; }
+html.dark-mode .diff .hunk { background-color: #2a2a3a; color: #b392f0; }
+html.dark-mode .diff .meta { color: #aaa; }
+
+/* error markers in the editor */
+.error-marker {
+	color: #dc3545;
+	font-weight: bold;
+	padding-left: 3px;
+	cursor: help;
+}

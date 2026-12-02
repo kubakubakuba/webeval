@@ -15,3 +15,4 @@ GRANT USAGE ON SCHEMA public TO :"eval_user";
 GRANT SELECT ON tasks TO :"eval_user";
 GRANT SELECT, UPDATE ON submissions TO :"eval_user";
 GRANT SELECT, INSERT, UPDATE ON results TO :"eval_user";
+GRANT SELECT, INSERT, UPDATE, DELETE ON evaluator_heartbeats TO :"eval_user";

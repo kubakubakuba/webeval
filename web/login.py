@@ -1,22 +1,16 @@
-from flask import Blueprint, render_template, request, redirect, session
+from flask import Blueprint, render_template, request, redirect, session, current_app
 from flask_mail import Message
+from extensions import mail
+import settings
 import hmac
 import secrets
 import string
-import db
 import passwords
-from auth import start_session
+from store import users
+import time
+from auth import login_required, start_session
 from ratelimit import limiter, LOGIN_LIMIT, REGISTER_LIMIT, VERIFY_LIMIT, RESET_LIMIT
 import re
-
-URL = None
-mail = None
-
-def init_login(base_url, mail_instance):
-	"""Initialize login module with configuration."""
-	global URL, mail
-	URL = base_url
-	mail = mail_instance
 
 login_bp = Blueprint('login', __name__)
 
@@ -28,14 +22,10 @@ def send_email(subject, recipient, body, html):
 		msg.body = body
 		msg.html = html
 		mail.send(msg)
-	except Exception as e:
+	except Exception:
+		current_app.logger.exception('Sending email failed')
 		return False
 	return True
-
-
-def reset_token(username):
-	"""Reset the verification token for a user."""
-	db.reset_token(username)
 
 
 def generate_code():
@@ -53,6 +43,7 @@ def read_code(form):
 def register():
 	"""Handle user registration."""
 	if request.method == 'POST':
+		URL = settings.base_url()
 		username = request.form['username']
 		password = request.form['password']
 		email = request.form['email']
@@ -70,14 +61,13 @@ def register():
 		if policy_error:
 			return render_template('register.html', sessions=session, error=policy_error)
 
-		salt = ''  # argon2 hashes carry their own salt
 		hashed_password = passwords.hash_password(password)
 		hashed_email = passwords.hash_email(email)
 
 		token = generate_code()
 
 		# create the account first: no verification email is sent for a username that is taken
-		if not db.register(username, hashed_password, hashed_email, salt, token):
+		if not users.register(username, hashed_password, hashed_email, token):
 			return render_template('register.html', sessions=session, error='Username is already taken')
 
 		subject = "Verify your email address"
@@ -113,7 +103,7 @@ def register():
 
 		if not sent:
 			# the account could never be verified, free the username again
-			db.delete_unverified_user(username, token)
+			users.delete_unverified(username, token)
 			return render_template('register.html', sessions=session, error='There was an error while sending the email.')
 
 		return redirect('/verify')
@@ -129,9 +119,9 @@ def verify_manual():
 		token = read_code(request.form)
 		username = request.form.get('username', '')
 
-		success = len(token) == 8 and db.verify_manual(token, username)
+		success = len(token) == 8 and users.verify(token, username)
 		if success:
-			reset_token(username)
+			users.clear_token(username)
 			return redirect('/login')
 		else:
 			return redirect('/verify')
@@ -144,9 +134,9 @@ def verify_manual():
 def verify_auto(token, user, email=None):
 	"""Handle automatic email verification via link."""
 	token = token.strip().upper()
-	success = len(token) == 8 and db.verify_manual(token, user)
+	success = len(token) == 8 and users.verify(token, user)
 	if success:
-		reset_token(user)
+		users.clear_token(user)
 		return redirect('/login')
 	else:
 		return redirect('/verify')
@@ -157,23 +147,22 @@ def verify_auto(token, user, email=None):
 def reset():
 	"""Handle password reset request."""
 	if request.method == 'POST':
+		URL = settings.base_url()
 		username = request.form['username']
 		email = request.form['email']
 
 		# the response is the same whether or not the username and email match, to avoid enumeration
-		user = db.get_user(username)
+		user = users.by_username(username)
 
-		if user is None or db.is_banned(user[0]):
+		if user is None or user.banned:
 			return redirect('/newpassword')
 
-		user_id, _, salt, username, _, email_hashed, _, _, _, _, _, _ = user
-
-		email_matches, new_email_hash = passwords.verify_email(email_hashed, email, salt)
+		email_matches, new_email_hash = passwords.verify_email(user.email, email, user.salt)
 		if not email_matches:
 			return redirect('/newpassword')
 
 		if new_email_hash:
-			db.update_email_hash(user_id, new_email_hash)
+			users.set_email_hash(user.id, new_email_hash)
 
 		token = generate_code()
 
@@ -211,7 +200,7 @@ def reset():
 		if not sent:
 			return redirect('/reset#email_error')
 
-		db.add_verify_code(username, token)
+		users.set_reset_code(user.username, token)
 
 		return redirect('/newpassword')
 	else:
@@ -233,22 +222,16 @@ def newpassword():
 		if policy_error:
 			return render_template('newpassword.html', error=policy_error)
 
-		user = db.get_user(username)
+		user = users.by_username(username)
 
-		if user is None or db.is_banned(user[0]) or len(code) != 8:  # if user is banned prohibit the password change
+		if user is None or user.banned or len(code) != 8:  # if user is banned prohibit the password change
 			return redirect('/newpassword')
 
-		# do not unpack the stored token into `code`: the code typed by the user is what gets checked
-		user_id, _, salt, username, _, email_hashed, _, _, _, _, _, _ = user
-
-		if not passwords.verify_email(email_hashed, email, salt)[0]:
+		if not passwords.verify_email(user.email, email, user.salt)[0]:
 			return redirect('/newpassword')
-		
-		# set_new_password checks the code, its expiry and the number of failed attempts
-		success = db.set_new_password(username, passwords.hash_password(password), code)
 
-		if success:
-			reset_token(username)
+		# reset_password checks the code, its expiry and the number of failed attempts
+		if users.reset_password(user.username, passwords.hash_password(password), code):
 			return redirect('/login')
 		else:
 			return redirect('/newpassword')
@@ -264,34 +247,31 @@ def login():
 		username = request.form['username']
 		password = request.form['password']
 
-		user = db.get_user(username)
+		user = users.by_username(username)
 
 		if user is None:
 			return render_template('invalid.html', redirect_url='/login')
 
-		user_id, hashed_password, salt, username, verified, email, token, display_name, country, organization, group, visibility = user
-
 		# accounts imported before the fix had sha512(email + salt) as their password
-		if hmac.compare_digest(hashed_password, email):
+		if hmac.compare_digest(user.password, user.email):
 			return render_template('invalid.html', redirect_url='/login')
 
-		password_matches, new_hash = passwords.verify_password(hashed_password, password, salt)
+		password_matches, new_hash = passwords.verify_password(user.password, password, user.salt)
 
 		if password_matches:
-			# Check if password login is enabled for this user
-			if not db.is_password_login_enabled(user_id):
-				return render_template('error.html', 
+			if not user.password_login_enabled:
+				return render_template('error.html',
 					error='Password login is disabled for this account. Please use SSO login.'), 403
 
 			if new_hash:
-				db.update_password_hash(user_id, new_hash)
+				users.set_password_hash(user.id, new_hash)
 
-			if verified == 0:
-				if token == "_banned_":
+			if not user.verified:
+				if user.banned:
 					return render_template('banned.html', sessions=session)
 				return redirect('/verify')
-			
-			start_session(user_id, username, 'password')
+
+			start_session(user.id, user.username, 'password')
 			return redirect('/')
 		else:
 			return render_template('invalid.html', redirect_url='/login')
@@ -304,3 +284,35 @@ def logout():
 	"""Handle user logout."""
 	session.clear()
 	return redirect('/login')
+
+
+def safe_next(url, default='/'):
+	"""Only local paths are followed after a confirmation (no open redirect)."""
+	if not url:
+		return default
+	from urllib.parse import urlsplit
+	parts = urlsplit(url)
+	if parts.scheme or parts.netloc or not url.startswith('/') or url.startswith('//') or '\\' in url:
+		return default
+	return url
+
+
+@login_bp.route('/reauth', methods=['GET', 'POST'])
+@limiter.limit(LOGIN_LIMIT, methods=['POST'])
+@login_required
+def reauth():
+	"""Confirm the identity of the logged-in user again (see auth.recent_login_required)."""
+	import sso
+	user = users.get(session['user_id'])
+	next_url = safe_next(request.values.get('next'))
+	options = dict(next=next_url, password_login=user.password_login_enabled and user.password not in ('', '!'),
+		sso_login=bool(user.sso_provider) and sso.sso_configured())
+
+	if request.method == 'POST':
+		password = request.form.get('password', '')
+		if options['password_login'] and passwords.verify_password(user.password, password, user.salt)[0]:
+			session['auth_time'] = int(time.time())
+			return redirect(next_url)
+		return render_template('reauth.html', error='Wrong password.', **options), 403
+
+	return render_template('reauth.html', **options)

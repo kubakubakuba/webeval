@@ -1,30 +1,21 @@
 """Task-related routes: submit, view task details, view submissions."""
 
-from flask import Blueprint, render_template, request, redirect, session, Response, jsonify
-from markdown import markdown
-from datetime import datetime
-from auth import login_required, check_banned
-import db
-import submission_policy
-from ratelimit import limiter, SUBMIT_LIMIT
-import os
-import toml
+import difflib
 import re
+import uuid
+
+from flask import Blueprint, Response, abort, jsonify, redirect, render_template, request, session
+from markdown import markdown
+
+import submission_policy
+import task_files
+from auth import check_admin, check_banned, login_required
+from ratelimit import SUBMIT_LIMIT, limiter
+from store import submissions, tasks, users
+from util import check_submission_deadlines
+from webeval_common.queue import ResultCode, result_code
 
 tasks_bp = Blueprint('tasks', __name__)
-
-TASKS_DIR = None
-TEMPLATES_DIR = None
-check_submission_deadlines = None
-check_admin = None
-
-def init_tasks(tasks_dir, templates_dir, deadlines_func, admin_func):
-	"""Initialize tasks module with configuration."""
-	global TASKS_DIR, TEMPLATES_DIR, check_submission_deadlines, check_admin
-	TASKS_DIR = tasks_dir
-	TEMPLATES_DIR = templates_dir
-	check_submission_deadlines = deadlines_func
-	check_admin = admin_func
 
 
 def render_rejection(e, task_name):
@@ -42,338 +33,315 @@ def render_rejection(e, task_name):
 	return render_template('error.html', error=e.message), e.status
 
 
+def editor_theme(user):
+	return (user.setting('editor_theme') if user else None) or 'default'
+
+
 @tasks_bp.route('/submit/<int:task_id>', methods=['GET', 'POST'])
 @limiter.limit(SUBMIT_LIMIT, methods=['POST'])
 @login_required
 @check_banned
 def submit(task_id):
 	"""Submit code for a task."""
-	# Check if user has submit permission
-	user_id = session['user_id']
-	if not db.can_user_submit(user_id):
+	user = users.get(session['user_id'])
+	if user is None or not user.can_submit:
 		return render_template('403.html'), 403
 
 	if submission_policy.submissions_disabled():
 		return render_template('disabled.html'), 403
 
-	is_admin = check_admin()
-
-	task = db.get_task(task_id, is_admin=is_admin)
-
-	if task:
-		task_name = task[0]
-	else:
+	task = tasks.get(task_id, include_unavailable=user.admin)
+	if task is None:
 		return render_template('404.html'), 404
 
 	if request.method == 'POST':
 		try:
-			submission_policy.submit(user_id, task_id, request.form.get('code', ''))
+			submission_policy.submit(user.id, task_id, request.form.get('code', ''))
 		except submission_policy.SubmissionRejected as e:
-			return render_rejection(e, task_name)
+			return render_rejection(e, task.name)
 
 		return redirect('/task/' + str(task_id))
-	else:
-		task_data = submission_policy.load_task_data(task_id, is_admin=is_admin)
-		if task_data is None:
-			return render_template('error.html', error='Task configuration is unavailable, please contact the course staff.'), 503
 
-		# If there is a submission for this task by the logged in user, read the submission file
-		# Get user latest submission code
-		submission_code = db.get_last_user_code(task_id, session['user_id'])
-		submission_code = "" if submission_code is None else submission_code[0]
-		
-		submission_result = db.get_last_user_submission(task_id, session['user_id'])
-		error_log = None
-		if submission_result:
-			result_code, result_file, _, _ = submission_result
-			#pass the result log with errors
-			if result_code is not None and result_code > 0 and result_file:
-				error_log = result_file
+	task_data = task_files.load(task.path)
+	if task_data is None:
+		return render_template('error.html', error='Task configuration is unavailable, please contact the course staff.'), 503
 
-		template_path = task_data['task'].get('template', None)
+	deadlines_check = check_submission_deadlines(task_data, task.name)
+	if deadlines_check:
+		return deadlines_check
 
-		deadlines_check = check_submission_deadlines(task_data, task_name)
-		
-		if deadlines_check:
-			return deadlines_check
+	# the editor starts with the last submission, or with the task's template; ?from=<id> opens an
+	# earlier submission of the user (from the history)
+	last = submissions.get(user.id, task_id, submissions.LAST)
+	template_code = task_files.template_code(task_data)
+	submission_code = (last.file if last else None) or template_code
+	earlier = request.args.get('from', type=int)
+	if earlier is not None:
+		chosen = submissions.by_id(earlier)
+		if chosen is None or chosen.userid != user.id or chosen.taskid != task_id or chosen.file is None:
+			return render_template('404.html'), 404
+		submission_code = chosen.file
 
-		template_code = ""
+	# the log of a rejected last submission is shown next to the editor
+	error_log = None
+	code = result_code(last)
+	if code is not None and code > 0 and last.log:
+		error_log = last.log
 
-		if template_path:
-			# Support both absolute and relative paths
-			if not os.path.isabs(template_path):
-				template_path = os.path.join(TEMPLATES_DIR, os.path.basename(template_path))
-			if os.path.exists(template_path):
-				with open(template_path) as f:
-					template_code = f.read()
+	task_description = markdown(task_data['task'].get('description') or '')
+	# Cut the first line of the description (the title, shown separately)
+	task_description = task_description.split('\n', 1)[1] if '\n' in task_description else ''
 
-		#if user has no previous submission, use template as initial code
-		if not submission_code and template_code:
-			submission_code = template_code
+	language = "c" if task_data['task'].get('c_solution', False) else "riscv"
 
-		is_c_solution = task_data['task'].get('c_solution', False)
-
-		task_description = task_data['task'].get('description', None)
-		task_description = markdown(task_description)
-		# Cut the first line of the description
-		task_description = task_description.split('\n', 1)[1]
-
-		language = "riscv"
-
-		if is_c_solution:
-			language = "c"
-
-		# Get user's editor theme preference
-		user_theme = db.get_user_setting(session['user_id'], 'editor_theme')
-
-		return render_template('submit.html', task_name=task_name, task_id=task_id, sessions=session, submission_code=submission_code, template_code=template_code, language=language, task_description=task_description, user_theme=user_theme, error_log=error_log)
+	return render_template('submit.html', task_name=task.name, task_id=task_id, sessions=session,
+		submission_code=submission_code, template_code=template_code, language=language,
+		task_description=task_description, user_theme=editor_theme(user), error_log=error_log,
+		user_id=user.id, last_submission_id=last.id if last else None, from_history=earlier is not None)
 
 
 @tasks_bp.route('/task/<int:task_id>')
 def task(task_id):
 	"""Display task details and submissions."""
-	submission_found = False
-	result = None
-	score = None
-	result_file = None
-	time = None
-	result_data = None
-	name = None
+	user = users.get(session.get('user_id')) if 'user_id' in session else None
+	is_admin = bool(user and user.admin)
 
-	# Check if user is admin
-	is_admin = False
-	if 'user_id' in session:
-		is_admin = check_admin()
-	
-	task = db.get_task_path(task_id, is_admin=is_admin)
-
-	if task:
-		task_path = os.path.join(TASKS_DIR, os.path.basename(task[0]))
-	else:
+	task = tasks.get(task_id, include_unavailable=is_admin)
+	task_data = task_files.load(task.path) if task else None
+	if task_data is None:
 		return render_template('404.html'), 404
-	
-	# Check if toml file exists at the location
-	if not os.path.exists(task_path):
-		return render_template('404.html'), 404
-	
-	# Read toml file and get the task data
-	with open(task_path) as f:
-		task_data = toml.load(f)
 
 	task_name = task_data['task']['name']
-	task_description = task_data['task']['description']
 	task_arguments = task_data['arguments']['run'] + " --asm submission.S"
-	if 'c_solution' in task_data['task']:
-		if task_data['task']['c_solution']:
-			task_arguments = task_data['arguments']['run'] + " submission"
+	if task_data['task'].get('c_solution'):
+		task_arguments = task_data['arguments']['run'] + " submission"
 
-	makefile = task_data.get('make', None)
-	makefile = None if makefile is None else makefile.get('Makefile', None)
-	files = task_data.get('files', None)
+	makefile = (task_data.get('make') or {}).get('Makefile')
 
-	# Parse task description as markdown
-	task_description = markdown(task_description, extensions=['codehilite'])
-	task_scoring = task_data['score']['description']
-
-	task_submit_start_time = task_data['task'].get('submit_start', None)
-	task_submit_end_time = task_data['task'].get('submit_end', None)
-
+	start, end = task_files.submission_window(task_data)
 	deadlines = None
-
-	if task_submit_start_time or task_submit_end_time:
-		from datetime import timezone
+	if start or end:
 		deadlines = {}
-		if task_submit_start_time:
-			utc_time = datetime.strptime(task_submit_start_time, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-			deadlines["start"] = utc_time.astimezone()
-		if task_submit_end_time:
-			utc_time = datetime.strptime(task_submit_end_time, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-			deadlines["end"] = utc_time.astimezone()
-
-	inputs = task_data.get('inputs', None)
-
-	latest_score = None
-
-	user = None
-
-	if 'user_id' in session:
-		user_id = session['user_id']
-		user = db.get_user_by_id(user_id)
-		submission = db.get_last_user_submission(task_id, user_id)
-		if submission:
-			submission_found = True
-			result, result_file, score, time = submission
-			name = db.get_username(user_id)
-			name = None if name is None else name[0]
-
-			latest_score = (user_id, score, name, 0)
-
-		result_data = result_file
+		if start:
+			deadlines["start"] = start.astimezone()
+		if end:
+			deadlines["end"] = end.astimezone()
 
 	task_info = {
 		'name': task_name,
-		'description': task_description,
+		'description': markdown(task_data['task'].get('description') or '', extensions=['codehilite']),
 		'arguments': task_arguments,
-		'inputs': inputs, 
+		'inputs': task_data.get('inputs'),
 		'id': task_id,
-		'scoring': task_scoring,
+		'scoring': task_data['score'].get('description', ''),
 		'deadlines': deadlines
 	}
 
-	# Check admin status early since we need it for score queries
-	userid = session['user_id'] if 'user_id' in session else None
-	is_admin = db.is_admin_by_id(userid) if userid is not None else False
-	is_admin = is_admin[0] if is_admin else False
+	# the user's last submission: its status, upload time, score and log
+	last = submissions.get(user.id, task_id, submissions.LAST) if user else None
+	result = result_code(last)
+	score = last.score if last else None
+	result_file = last.log if last else None
+	time = last.time.strftime('%d.%m. %Y %H:%M:%S') if last else None
 
-	# Get the best scores of all users for a specific task
-	organization = user[9] if user is not None else "___none__"
-	group = user[10] if user is not None else "___none__"
-	curr_user = user[0] if user is not None else None
+	# Get the best scores of all users the viewer may see: (userid, score, username, 1 = best)
+	visible = None if is_admin else submissions.visible_to(
+		user.group if user else "___none__", user.organization if user else "___none__", user.id if user else None)
+	frozen_at = task_files.scoreboard_frozen_at(task_data)
+	scores = [(userid, best, username, 1) for username, best, userid in submissions.best_scores(
+		task_id, visible, include_hidden=is_admin, before=None if is_admin else frozen_at)]
 
-	best_scores = db.get_best_scores_for_verified_grouporg(task_id, group, organization, curr_user, is_admin)
-	# Add flag 1 (best) to the third argument of the tuple
-	best_scores = [(score[3], score[1], score[0], 1) for score in best_scores]
-
-	# Check if latest score is the same as best score (score value only)
-	# If latest and best have the same score value, only show best (green)
-	# If they differ, show both (best in green, latest in yellow)
-	# Also filter out latest_score if the score is None (not yet evaluated)
-	if latest_score is not None and latest_score[1] is not None:
-		best_score_values = {(score[0], score[1]) for score in best_scores}  # (userid, score) tuples
-		latest_tuple = (latest_score[0], latest_score[1])
-		if latest_tuple in best_score_values:
-			latest_score = None
-
-	scores = best_scores + ([latest_score] if latest_score and latest_score[1] is not None else [])
-
-	# Filter out any scores with None values before sorting
-	scores = [s for s in scores if s[1] is not None]
+	# the user's latest score is shown in yellow when it differs from their best one
+	latest_score = None
+	if last and score is not None and (user.id, score) not in {(s[0], s[1]) for s in scores}:
+		scores.append((user.id, score, user.username, 0))
+		latest_score = score
 	scores.sort(key=lambda x: x[1])
 
-	latest_score = None if latest_score is None else latest_score[1]
-
-	time = None if time is None else time.strftime('%d.%m. %Y %H:%M:%S')
-
 	issue_url = None
-
-	if result == 99:
+	if result == ResultCode.INTERNAL_ERROR and result_file:
 		# Parse GitlabIssue url from result file
-		issue_url = re.findall("https:\/\/gitlab\.fel\.cvut\.cz\/.+", result_file, flags=re.MULTILINE)
+		issue_url = re.findall(r"https://gitlab\.fel\.cvut\.cz/.+", result_file, flags=re.MULTILINE)
 		issue_url = issue_url[0] if issue_url else None
 
-	displaynames = db.get_user_displaynames()
-	displaynames = {user[0]: user[1] for user in displaynames}
-	
-	can_submit = db.can_user_submit(userid) if userid is not None else False
-	
-	# Check if submissions are within the deadline window
-	if can_submit and deadlines:
-		from datetime import timezone
-		current_time = datetime.now(timezone.utc)
-		if deadlines.get("start") and current_time < deadlines["start"].astimezone(timezone.utc):
-			can_submit = False
-		if deadlines.get("end") and current_time > deadlines["end"].astimezone(timezone.utc):
+	can_submit = bool(user and user.can_submit)
+	if can_submit:
+		try:
+			can_submit = check_submission_deadlines(task_data, task_name) is None
+		except ValueError:
 			can_submit = False
 
-	# Get user's editor theme preference
-	user_theme = db.get_user_setting(userid, 'editor_theme') if userid else 'default'
-	user_theme = user_theme or 'default'
+	all_submissions = submissions.last_submissions_of_task(task_id) if is_admin else None
 
-	# Get all submissions for admin view
-	all_submissions = None
-	if is_admin:
-		all_submissions = db.get_all_submissions_for_task(task_id)
-
-	return render_template('task.html', task=task_info, sessions=session, result=result, result_file=result_data,
-scores=scores, time=time, submission_found=submission_found, score=score, task_name=task_name,
-latest_score=latest_score, is_admin=is_admin, issue_url=issue_url, makefile=makefile, files=files, displaynames=displaynames, can_submit=can_submit, user_theme=user_theme, all_submissions=all_submissions)
+	return render_template('task.html', task=task_info, sessions=session, result=result, result_file=result_file,
+		scores=scores, time=time, submission_found=last is not None, score=score, task_name=task_name,
+		latest_score=latest_score, is_admin=is_admin, issue_url=issue_url, makefile=makefile,
+		files=task_data.get('files'), displaynames=users.display_names(), can_submit=can_submit,
+		user_theme=editor_theme(user), all_submissions=all_submissions,
+		frozen_at=frozen_at.astimezone() if frozen_at else None, submission_id=last.id if last else None)
 
 
 @tasks_bp.route('/task_status/<int:task_id>')
 @login_required
 def task_status(task_id):
 	"""Get evaluation status for current user's submission."""
-	user_id = session['user_id']
-	submission = db.get_last_user_submission(task_id, user_id)
-	
-	if not submission:
-		return jsonify({
-			'has_submission': False,
-			'result': None
-		})
-	
-	result, result_file, score, time = submission
-	
-	return jsonify({
-		'has_submission': True,
-		'result': result,
-		'score': score,
-		'is_pending': result == -1,
-		'is_evaluated': result is not None and result != -1
-	})
+	state = submissions.status(session['user_id'], task_id)
+	if state is None:
+		return jsonify({'has_submission': False, 'result': None})
+	return jsonify(dict(state, has_submission=True))
 
 
-@tasks_bp.route('/download/<int:task_id>/<user_id>/<int:is_best>')
+def _may_view(user_id):
+	return str(session['user_id']) == str(user_id) or check_admin()
+
+
+@tasks_bp.route('/download/<int:task_id>/<user_id:user_id>/<int:is_best>')
 @login_required
 def download_submission(task_id, user_id, is_best):
 	"""Download submission file for a specific user (best or latest)."""
-	# Check if the current user is admin or the userid is the same as the session user id
-	curr_is_admin = check_admin()
-
-	if str(session['user_id']) != str(user_id) and not curr_is_admin:
+	if not _may_view(user_id):
 		return render_template('403.html'), 403
-	
-	# Get the source code
-	code = db.get_user_code(task_id, user_id, 0 if is_best else 1)
-	code = code[0] if code else ""
 
-	# Get username
-	username = db.get_username(user_id)
-	username = username[0] if username else "user"
+	submission = submissions.get(user_id, task_id, submissions.BEST if is_best else submissions.LAST)
+	code = (submission.file or "") if submission else ""
 
-	# Determine filename suffix
+	owner = users.get(user_id)
+	username = re.sub(r'[^A-Za-z0-9_.-]', '_', owner.username) if owner else "user"
 	suffix = "best" if is_best else "latest"
-	
+
 	response = Response(code, mimetype='text/plain')
 	response.headers['Content-Disposition'] = f'attachment; filename=task{task_id}_{username}_{suffix}.txt'
 	return response
 
 
-@tasks_bp.route('/view/<int:task_id>/<user_id>/<int:is_latest>')
+@tasks_bp.route('/view/<int:task_id>/<user_id:user_id>/<int:is_latest>')
 @login_required
 def view_latest_for_user(task_id, user_id, is_latest):
-	"""View submission for a specific user (latest or best)."""
-	# Check if the current user is admin or the userid is the same as the session user id
-	curr_is_admin = check_admin()
-
-	if str(session['user_id']) != str(user_id) and not curr_is_admin:
+	"""View submission for a specific user (latest or best); 2 = evaluation log (administrators)."""
+	if not _may_view(user_id):
 		return render_template('403.html'), 403
-	
-	code = db.get_user_code(task_id, user_id, is_latest)
-	code = code[0] if code else ""
 
+	submission = submissions.get(user_id, task_id, submissions.LAST if is_latest else submissions.BEST)
+	code = (submission.file or "") if submission else ""
 	best_or_latest = "Latest" if is_latest else "Best"
 
-	task_name = db.get_task_name(task_id)
-	task_name = task_name[0] if task_name else ""
-
-	submission = db.get_last_user_submission(task_id, user_id)
-	if submission:
-		result, result_file, score, time = submission
-
-	if is_latest == 2 and curr_is_admin:  # Allow this feature only in admin view
-		code = result_file
+	if is_latest == 2 and check_admin():
+		code = (submission.log or "") if submission else ""
 		best_or_latest = "Evaluation log"
 
-	# Get username and displayname
-	username = db.get_username(user_id)
-	username = username[0] if username else "Unknown"
-	
-	displaynames = db.get_user_displaynames()
-	displaynames = {user[0]: user[1] for user in displaynames}
-	displayname = displaynames.get(username, username)
+	task = tasks.get(task_id)
+	owner = users.get(user_id)
+	username = owner.username if owner else "Unknown"
+	displayname = (owner.display_name if owner else None) or username
+	viewer = users.get(session['user_id'])
 
-	# Get user's editor theme preference
-	user_theme = db.get_user_setting(session.get('user_id'), 'editor_theme') if 'user_id' in session else None
+	return render_template('view.html', submission_code=code, task_id=task_id, user_id=user_id, is_latest=is_latest,
+		sessions=session, best_or_latest=best_or_latest, task_name=task.name if task else "",
+		user_theme=editor_theme(viewer), username=username, displayname=displayname)
 
-	return render_template('view.html', submission_code=code, task_id=task_id, user_id=user_id, is_latest=is_latest, sessions=session, best_or_latest=best_or_latest, task_name=task_name, user_theme=user_theme, username=username, displayname=displayname)
+
+# --- submission history ----------------------------------------------------------------------------
+
+RESULT_NAMES = {
+	ResultCode.PENDING: "Pending", ResultCode.ACCEPTED: "Accepted", ResultCode.WRONG: "Wrong answer",
+	ResultCode.TIMEOUT: "Timeout", ResultCode.CACHE_CONFIG: "Cache error", ResultCode.MAKE_FAILED: "Make error",
+	ResultCode.ASSEMBLY_ERROR: "Assembly error", ResultCode.INTERNAL_ERROR: "Internal evaluator error",
+}
+
+
+def result_name(submission):
+	if submission.status == "superseded":
+		return "Replaced by a newer upload"
+	if submission.status == "running":
+		return "Evaluating"
+	if submission.status == "queued":
+		return "Queued"
+	if submission.result is None:
+		# evaluated before results were stored per submission (or reset by an administrator then)
+		return "Result not kept"
+	return RESULT_NAMES.get(submission.result, "Rejected")
+
+
+def _viewable_submission(submission_id):
+	"""The submission, if the logged-in user may see it (their own, or any for administrators)."""
+	submission = submissions.by_id(submission_id)
+	if submission is None or not _may_view(submission.userid):
+		abort(404)
+	return submission
+
+
+@tasks_bp.route('/task/<int:task_id>/history')
+@login_required
+def history(task_id):
+	"""All submissions of the user (administrators: ?user=<id>) for a task."""
+	user_id = request.args.get('user') or session['user_id']
+	try:
+		user_id = str(uuid.UUID(str(user_id)))
+	except ValueError:
+		return render_template('404.html'), 404
+	if not _may_view(user_id):
+		return render_template('403.html'), 403
+	task = tasks.get(task_id, include_unavailable=check_admin())
+	owner = users.get(user_id)
+	if task is None or owner is None:
+		return render_template('404.html'), 404
+	last, best = submissions.last_and_best(user_id, task_id)
+	rows = [dict(submission=s, has_source=has_source, result=result_name(s),
+			is_last=last is not None and s.id == last.id, is_best=best is not None and s.id == best.id)
+		for s, has_source in submissions.history(user_id, task_id)]
+	return render_template('history.html', task=task, owner=owner, rows=rows, sessions=session,
+		own=str(user_id) == str(session['user_id']))
+
+
+@tasks_bp.route('/submission/<int:submission_id>')
+@login_required
+def view_submission(submission_id):
+	submission = _viewable_submission(submission_id)
+	task = tasks.get(submission.taskid, include_unavailable=True)
+	owner = users.get(submission.userid)
+	viewer = users.get(session['user_id'])
+	task_data = task_files.load(task.path) if task else None
+	language = "c" if task_data and task_data['task'].get('c_solution') else "riscv"
+	return render_template('submission.html', submission=submission, result=result_name(submission),
+		task=task, owner=owner, sessions=session, user_theme=editor_theme(viewer), language=language,
+		own=str(submission.userid) == str(session['user_id']))
+
+
+@tasks_bp.route('/submission/<int:submission_id>/status')
+@login_required
+def submission_status(submission_id):
+	"""State of one submission (the task editor's solution test polls it)."""
+	submission = _viewable_submission(submission_id)
+	return jsonify(submissions.submission_state(submission, result_name(submission)))
+
+
+@tasks_bp.route('/submission/<int:submission_id>/download')
+@login_required
+def download_by_id(submission_id):
+	submission = _viewable_submission(submission_id)
+	if submission.file is None:
+		return render_template('404.html'), 404
+	owner = users.get(submission.userid)
+	response = Response(submission.file, mimetype='text/plain')
+	name = re.sub(r'[^A-Za-z0-9_.-]', '_', owner.username if owner else 'user')
+	response.headers['Content-Disposition'] = f'attachment; filename=task{submission.taskid}_{name}_{submission.id}.txt'
+	return response
+
+
+@tasks_bp.route('/submission/<int:old_id>/diff/<int:new_id>')
+@login_required
+def diff_submissions(old_id, new_id):
+	"""Line differences between two submissions of the same task."""
+	old, new = _viewable_submission(old_id), _viewable_submission(new_id)
+	if old.taskid != new.taskid:
+		return render_template('400.html'), 400
+	if old.file is None or new.file is None:
+		return render_template('error.html', error='The source of one of the submissions was removed (old submissions are not kept).'), 404
+	lines = []
+	for line in difflib.unified_diff(old.file.splitlines(), new.file.splitlines(),
+			fromfile=f'#{old.id}', tofile=f'#{new.id}', lineterm='', n=3):
+		kind = ('meta' if line.startswith(('---', '+++')) else 'hunk' if line.startswith('@@')
+			else 'added' if line.startswith('+') else 'removed' if line.startswith('-') else 'context')
+		lines.append((kind, line))
+	task = tasks.get(old.taskid, include_unavailable=True)
+	return render_template('diff.html', old=old, new=new, lines=lines, task=task, sessions=session)

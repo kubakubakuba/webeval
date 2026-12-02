@@ -1,21 +1,12 @@
 from flask import Blueprint, request, current_app
 from werkzeug.exceptions import HTTPException
-from datetime import datetime
+from datetime import datetime, timezone
 from auth import api_key_required, user_api_key_required
-import db
 import submission_policy
+import task_files
 from ratelimit import limiter, API_LIMIT, SUBMIT_LIMIT
-import os
-import toml
-
-TASKS_DIR = None
-URL = None
-
-def init_api(tasks_dir, base_url):
-	"""Initialize API module with configuration."""
-	global TASKS_DIR, URL
-	TASKS_DIR = tasks_dir
-	URL = base_url
+from store import submissions, tasks, users
+from webeval_common.queue import result_code
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 limiter.limit(API_LIMIT)(api_bp)
@@ -25,10 +16,10 @@ limiter.limit(API_LIMIT)(api_bp)
 @api_key_required
 def api_submit():
 	try:
-		data = request.get_json()
-		
-		if not data:
-			return {'error': 'No JSON data provided'}, 400
+		data = request.get_json(silent=True)
+
+		if not isinstance(data, dict) or not data:
+			return {'error': 'No JSON object provided'}, 400
 		
 		username = data.get('username')
 		task_id = data.get('task_id')
@@ -38,7 +29,7 @@ def api_submit():
 			return {'error': 'Missing required fields: username, task_id, code'}, 400
 		
 		# Get user ID from username
-		user_id = db.get_user_id_by_username(username)
+		user_id = users.id_by_username(username)
 		if not user_id:
 			return {'error': f'User {username} not found'}, 404
 
@@ -54,7 +45,7 @@ def api_submit():
 			'username': username,
 			'task_id': task_id,
 			'task_name': task_name,
-			'timestamp': datetime.now().isoformat()
+			'timestamp': datetime.now(timezone.utc).isoformat()
 		}, 201
 
 	except HTTPException:
@@ -78,12 +69,7 @@ def user_get_tasks(user_id, username):
 	Returns list of tasks with id, name, and availability status.
 	"""
 	try:
-		tasks = db.list_tasks()
-		
-		if not tasks:
-			return {'tasks': []}, 200
-		
-		tasks_list = [{'id': task[0], 'name': task[1]} for task in tasks]
+		tasks_list = [{'id': task.id, 'name': task.name} for task in tasks.all_tasks()]
 		
 		return {
 			'success': True,
@@ -110,74 +96,32 @@ def user_get_task(user_id, username, task_id):
 	Returns task details including description, deadlines, and template code.
 	"""
 	try:
-		# Check if user is admin
-		is_admin = db.is_admin_by_id(user_id)
-		is_admin = is_admin[0] if is_admin else False
-		
-		task = db.get_task(task_id, is_admin=is_admin)
-		
-		if not task:
+		task = tasks.get(task_id, include_unavailable=users.is_admin(user_id))
+		task_data = task_files.load(task.path) if task else None
+		if task_data is None:
 			return {'error': f'Task {task_id} not found or not available'}, 404
-		
-		task_name = task[0]
-		
-		# Read task file
-		task_path = db.get_task_path(task_id, is_admin=is_admin)
-		if not task_path:
-			return {'error': 'Task path not found'}, 404
-		
-		task_path = os.path.join(TASKS_DIR, os.path.basename(task_path[0]))
-		
-		if not os.path.exists(task_path):
-			return {'error': 'Task file not found'}, 404
-		
-		with open(task_path) as f:
-			task_data = toml.load(f)
-		
-		task_info = task_data.get('task', {})
-		
-		# Get template code if available
-		template_code = None
-		template_path = task_info.get('template')
-		if template_path:
-			if not os.path.isabs(template_path):
-				template_path = os.path.join(os.path.dirname(TASKS_DIR), 'S_templates', os.path.basename(template_path))
-			if os.path.exists(template_path):
-				with open(template_path) as f:
-					template_code = f.read()
-		
-		# Get user's submissions and scores
-		# Query for last_source, best_source, score_last, score_best from results table
-		(db_conn, cursor) = db.connect()
-		cursor.execute('SELECT last_source, best_source, score_last, score_best FROM results WHERE taskid = %s AND userid = %s', (task_id, user_id))
-		result = cursor.fetchone()
-		cursor.close()
-		db_conn.close()
-		
-		if result:
-			last_code = result[0]
-			best_code = result[1]
-			score_last = result[2]
-			score_best = result[3]
-		else:
-			last_code = None
-			best_code = None
-			score_last = None
-			score_best = None
+
+		task_name = task.name
+		task_info = task_data['task']
+		template_code = task_files.template_code(task_data) or None
+
+		# the user's last and best submission (score only for accepted solutions)
+		last, best = submissions.last_and_best(user_id, task_id)
 		
 		return {
 			'success': True,
 			'task_id': task_id,
 			'task_name': task_name,
 			'description': task_info.get('description'),
-			'start_date': task_info.get('start_date'),
-			'end_date': task_info.get('end_date'),
+			'start_date': task_info.get('submit_start'),
+			'end_date': task_info.get('submit_end'),
 			'is_c_solution': task_info.get('c_solution', False),
 			'template_code': template_code,
-			'score_last': score_last,
-			'score_best': score_best,
-			'submission_last': last_code,
-			'submission_best': best_code
+			'score_last': last.score if last else None,
+			'score_best': best.score if best else None,
+			'result_last': result_code(last),
+			'submission_last': last.file if last else None,
+			'submission_best': best.file if best else None
 		}, 200
 		
 	except HTTPException:
@@ -210,10 +154,10 @@ def user_submit(user_id, username):
 		-d '{{"task_id": 1, "code": "..."}}'
 	"""
 	try:
-		data = request.get_json()
-		
-		if not data:
-			return {'error': 'No JSON data provided'}, 400
+		data = request.get_json(silent=True)
+
+		if not isinstance(data, dict) or not data:
+			return {'error': 'No JSON object provided'}, 400
 		
 		task_id = data.get('task_id')
 		code = data.get('code')
@@ -233,7 +177,7 @@ def user_submit(user_id, username):
 			'username': username,
 			'task_id': task_id,
 			'task_name': task_name,
-			'timestamp': datetime.now().isoformat()
+			'timestamp': datetime.now(timezone.utc).isoformat()
 		}, 201
 		
 	except HTTPException:

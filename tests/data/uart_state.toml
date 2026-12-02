@@ -1,0 +1,30 @@
+# Regression: the second testcase checks only registers. The UART expectation of the first
+# testcase must not be carried over (QtRVSim.reset() did not clear it).
+[task]
+name = "UART state between testcases"
+template = "S_templates/addition.S"
+description = "test"
+
+[preprocessor]
+two = "1 + 1"
+
+[arguments]
+run = "--dump-cycles --d-regs --cycle-limit 500"
+
+[[testcases]]
+name = "with uart"
+[[testcases.starting_mem]]
+input_val = [1]
+[[testcases.reference_uart]]
+uart = "1"
+
+[[testcases]]
+name = "without uart"
+[[testcases.starting_mem]]
+input_val = ["{{$two$}}"]
+[[testcases.reference_regs]]
+a0 = 2
+
+[score]
+description = "cycles"
+testcase = "without uart"

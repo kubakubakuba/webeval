@@ -1,61 +1,48 @@
-import psycopg2
-from dotenv import load_dotenv
+"""Database connection of the evaluator. The queue itself is webeval_common.queue."""
+
 import os
+import time
+
+from dotenv import load_dotenv
+
+from webeval_common import database, queue
 
 # in production the credentials come from the service environment, the project .env is not readable
 if os.access("../.env", os.R_OK):
 	load_dotenv("../.env")
 
-db_config = {
-	'user': os.getenv('DB_USER'),
-	'password': os.getenv('DB_PASSWORD'),
-	'host': os.getenv('DB_HOST'),
-	'database': os.getenv('DB_DATABASE'),
-	'port': os.getenv('DB_PORT'),
-	'sslmode': os.getenv('DB_SSLMODE', 'require'),
-	'connect_timeout': 10
-}
 
-def connect():
-	"""Connect to the database."""
-	db = psycopg2.connect(**db_config)
-	cursor = db.cursor()
-	return (db, cursor)
+class QueueListener:
+	"""Waits for queue notifications (LISTEN/NOTIFY) on a dedicated connection; reconnects after
+	errors. Waiting is only an optimization, the evaluator polls the queue anyway."""
 
-def get_latest_submissions(count):
-	"""Fetch the earliest <count> submissions from the database."""
-	(db, cursor) = connect()
-	cursor.execute('SELECT id, taskid, file, evaluated, userid FROM submissions WHERE evaluated = false ORDER BY id ASC LIMIT %s', (count,))
-	submissions = cursor.fetchall()
-	cursor.close()
-	db.close()
-	return submissions
+	def __init__(self):
+		self.conn = None
 
-def get_task_files(task_ids):
-	"""Get task filenames"""
-	(db, cursor) = connect()
-	cursor.execute("SELECT id, path FROM tasks WHERE id IN (%s)" % (','.join(['%s'] * len(task_ids))), task_ids)
-	task_files = cursor.fetchall()
-	cursor.close()
-	db.close()
-	return task_files
+	def _connect(self):
+		pooled = database.get_engine().raw_connection()
+		conn = pooled.driver_connection	# psycopg connection, kept out of the pool
+		pooled.detach()
+		conn.autocommit = True
+		conn.execute(f"LISTEN {queue.NOTIFY_CHANNEL}")
+		return conn
 
-def update_submission(submission_id):
-	(db, cursor) = connect()
-	cursor.execute("UPDATE submissions SET evaluated = true WHERE id = %s", (submission_id, ))
-	db.commit()
-	cursor.close()
-	db.close()
+	def wait(self, timeout):
+		"""Return after a notification or after `timeout` seconds."""
+		try:
+			if self.conn is None:
+				self.conn = self._connect()
+			for _ in self.conn.notifies(timeout=timeout, stop_after=1):
+				pass
+		except Exception as e:
+			print(f"Queue listener: {type(e).__name__}: {e}")
+			self.close()
+			time.sleep(timeout)
 
-def update_result(userid, taskid, score_last, result, result_file):
-	(db, cursor) = connect()
-	#update or insert
-	cursor.execute('''
-		INSERT INTO results (userid, taskid, score_last, result, result_file)
-		VALUES (%s, %s, %s, %s, %s)
-		ON CONFLICT (userid, taskid) DO UPDATE SET
-		score_last = %s, result = %s, result_file = %s
-	''', (userid, taskid, score_last, result, result_file, score_last, result, result_file))
-	db.commit()
-	cursor.close()
-	db.close()
+	def close(self):
+		if self.conn is not None:
+			try:
+				self.conn.close()
+			except Exception:
+				pass
+			self.conn = None

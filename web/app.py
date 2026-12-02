@@ -1,229 +1,208 @@
-from flask import Flask, render_template, session
-from flask_mail import Mail
-from flask_wtf.csrf import CSRFProtect
-from werkzeug.middleware.proxy_fix import ProxyFix
-from markdown import markdown
-from dotenv import load_dotenv
+"""WebEval web application: create_app() builds a configured Flask application.
+
+Production entry point is wsgi.py (loads .env, gunicorn wsgi:app); tests call create_app() with
+their own configuration.
+"""
+
+import logging
 import os
 import sys
-import logging
-import toml
-import db
-from util import check_submission_deadlines
+
+from flask import Flask, jsonify, render_template, session
+from markdown import markdown
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.routing import BaseConverter, IntegerConverter
+
 import admin as admin_module
-import login as login_module
-import tasks as tasks_module
-import scoreboard as scoreboard_module
-import profile as profile_module
 import api as api_module
 import git as git_module
+import login as login_module
+import profile as profile_module
+import scoreboard as scoreboard_module
+import settings
 import sso as sso_module
-import submission_policy
-from ratelimit import limiter
-from auth import validate_session
-from datetime import datetime, timezone
+import task_files
+import tasks as tasks_module
+from auth import check_admin, validate_session
+from extensions import csrf, limiter, mail
+from store import app_settings, submissions
+from store import tasks as task_store
 
-# Load .env from /app/.env in Docker or ../.env locally
-env_path = "/app/.env" if os.path.exists("/app/.env") else "../.env"
-load_dotenv(env_path)
 
-app = Flask(__name__)
+def create_app(config=None):
+	"""Build the application. config (dict) overrides the settings read from the environment."""
+	app = Flask(__name__)
+	app.config.update(settings.config_from_env())
+	if config:
+		app.config.update(config)
 
-logging.basicConfig(
-	level=logging.INFO,
-	format='%(asctime)s [%(levelname)s] %(message)s',
-	handlers=[logging.StreamHandler(sys.stdout)]
-)
-app.logger.setLevel(logging.INFO)
+	if not app.config.get('SECRET_KEY'):
+		raise RuntimeError("SECRET_KEY is not set")
 
-app.secret_key = os.getenv('SECRET_KEY')
+	_configure_logging(app)
 
-URL = os.getenv('BASE_URL', 'https://eval.comparch.edu.cvut.cz')
+	# exactly one reverse proxy (Apache / nginx) sits in front of gunicorn
+	app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+	# <user_id:...> in routes: a malformed id is a 404, never a database error
+	app.url_map.converters['user_id'] = UserIdConverter
+	app.url_map.converters['int'] = DatabaseIdConverter
 
-# exactly one reverse proxy (Apache / nginx) sits in front of gunicorn
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+	csrf.init_app(app)
+	limiter.init_app(app)
+	mail.init_app(app)
+	sso_module.init_sso(app)
+	git_module.init_git(app)
 
-# hard cap for every request body; submitted sources are limited further per task
-app.config['MAX_CONTENT_LENGTH'] = submission_policy.MAX_REQUEST_BYTES
+	# settings that were files in CONFIG_DIR before they moved to the database
+	try:
+		app_settings.import_legacy_config(app.config['CONFIG_DIR'])
+	except Exception:
+		app.logger.exception('Importing the old configuration files failed, retried on the next start')
 
-app.config['SESSION_COOKIE_HTTPONLY'] = True
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.config['SESSION_COOKIE_SECURE'] = os.getenv('SESSION_COOKIE_SECURE', str(URL.startswith('https://'))) == 'True'
-app.config['PERMANENT_SESSION_LIFETIME'] = 14 * 24 * 3600
+	app.register_blueprint(admin_module.admin_bp)
+	app.register_blueprint(login_module.login_bp)
+	app.register_blueprint(sso_module.sso_bp, url_prefix='/sso')
+	app.register_blueprint(tasks_module.tasks_bp)
+	app.register_blueprint(scoreboard_module.scoreboard_bp)
+	app.register_blueprint(profile_module.profile_bp)
+	# bearer-token and HMAC authenticated, no cookies involved
+	csrf.exempt(api_module.api_bp)
+	app.register_blueprint(api_module.api_bp)
+	csrf.exempt(git_module.git_bp)
+	app.register_blueprint(git_module.git_bp, url_prefix='/git')
 
-# CSRF tokens stay valid for the whole session (editing a solution can take long)
-app.config['WTF_CSRF_TIME_LIMIT'] = None
-csrf = CSRFProtect(app)
+	# revoked, banned or outdated sessions are dropped before any route sees them
+	app.before_request(validate_session)
+	app.after_request(_security_headers)
+	app.context_processor(lambda: dict(is_admin=check_admin()))
+	app.add_template_filter(_localtime, 'localtime')
 
-limiter.init_app(app)
-app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER')
-app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT'))
-app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS') == 'True'
-app.config['MAIL_USE_SSL'] = os.getenv('MAIL_USE_SSL') == 'True'
-app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
-app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
-app.config['MAIL_DEFAULT_SENDER'] = os.getenv('MAIL_DEFAULT_SENDER')
+	app.add_url_rule('/', 'index', index)
+	app.add_url_rule('/about', 'about', about)
+	app.add_url_rule('/healthz', 'healthz', healthz)
+	app.register_error_handler(400, lambda e: (render_template('400.html'), 400))
+	app.register_error_handler(403, lambda e: (render_template('403.html'), 403))
+	app.register_error_handler(404, lambda e: (render_template('404.html'), 404))
 
-TEMPLATES_DIR = os.getenv('TEMPLATES_DIR', 'S_templates')
-TASKS_DIR = os.getenv('TASKS_DIR', 'tasks')
-FILTER_DIR = 'config/filter'
-CONFIG_DIR = 'config'
+	return app
 
-def get_filtered_users():
-	"""Get list of filtered usernames from filter directory."""
-	if not os.path.exists(FILTER_DIR):
-		os.makedirs(FILTER_DIR, exist_ok=True)
-		return []
-	return [f for f in os.listdir(FILTER_DIR) if os.path.isfile(os.path.join(FILTER_DIR, f))]
 
-mail = Mail(app)
+def _configure_logging(app):
+	if not app.testing and not logging.getLogger().handlers:
+		logging.basicConfig(
+			level=logging.INFO,
+			format='%(asctime)s [%(levelname)s] %(message)s',
+			handlers=[logging.StreamHandler(sys.stdout)]
+		)
+	app.logger.setLevel(logging.INFO)
 
-# revoked, banned or outdated sessions are dropped before any route sees them
-app.before_request(validate_session)
 
-@app.after_request
-def set_security_headers(response):
-	"""Headers that do not depend on the page: no framing (clickjacking of the one-click admin
-	actions), no MIME sniffing, no full URLs (verification links carry codes) sent to other sites.
-	setdefault keeps anything a route or the reverse proxy decided differently."""
+# Scripts only from files (static/js, static/libs and KaTeX from the CDN, with SRI hashes): no inline
+# scripts or event handlers, so HTML injected into a page cannot run code. Inline styles stay allowed
+# (style attributes in the templates; they cannot run code). Images may come from any HTTPS site,
+# task descriptions (Markdown) can link them.
+CDN = "https://cdn.jsdelivr.net"
+CONTENT_SECURITY_POLICY = "; ".join([
+	"default-src 'self'",
+	f"script-src 'self' {CDN}",
+	f"style-src 'self' 'unsafe-inline' {CDN}",
+	f"font-src 'self' data: {CDN}",
+	"img-src 'self' data: https:",
+	"connect-src 'self'",
+	"object-src 'none'",
+	"base-uri 'self'",
+	"form-action 'self'",
+	"frame-ancestors 'none'",
+])
+
+
+class UserIdConverter(BaseConverter):
+	"""A user id (UUID) in a URL, passed to the route as a lowercase string."""
+	regex = r'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
+
+	def to_python(self, value):
+		return value.lower()
+
+
+class DatabaseIdConverter(IntegerConverter):
+	"""<int:...> limited to PostgreSQL integers: /task/99999999999 is a 404, not a database error."""
+
+	def __init__(self, url_map, *args, **kwargs):
+		kwargs.setdefault('max', 2**31 - 1)
+		super().__init__(url_map, *args, **kwargs)
+
+
+def _localtime(value, fmt='%d.%m.%Y %H:%M:%S'):
+	"""Times are stored in UTC and shown in the server's time zone."""
+	if value is None:
+		return ''
+	return value.astimezone().strftime(fmt)
+
+
+def _security_headers(response):
+	"""Headers that do not depend on the page: the content security policy, no framing
+	(clickjacking of the one-click admin actions), no MIME sniffing, no full URLs (verification
+	links carry codes) sent to other sites. setdefault keeps anything a route or the reverse proxy
+	decided differently."""
 	response.headers.setdefault('X-Frame-Options', 'DENY')
-	response.headers.setdefault('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+	response.headers.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
 	response.headers.setdefault('X-Content-Type-Options', 'nosniff')
 	response.headers.setdefault('Referrer-Policy', 'same-origin')
-	if app.config['SESSION_COOKIE_SECURE']:
+	if settings.get('SESSION_COOKIE_SECURE'):
 		response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
 	return response
 
-def check_admin() -> bool:
-	if 'logged_in' not in session:
-		return False
 
-	userid = session.get('user_id')
-	if userid is None:
-		return False
-	is_admin = db.is_admin_by_id(userid)
-	is_admin = is_admin[0] if is_admin else False
-
-	return is_admin
-
-@app.context_processor
-def inject_is_admin():
-	return dict(is_admin=check_admin())
-
-admin_module.init_admin(TASKS_DIR, TEMPLATES_DIR)
-app.register_blueprint(admin_module.admin_bp)
-
-login_module.init_login(URL, mail)
-app.register_blueprint(login_module.login_bp)
-
-sso_module.init_sso(app)
-app.register_blueprint(sso_module.sso_bp, url_prefix='/sso')
-
-tasks_module.init_tasks(TASKS_DIR, TEMPLATES_DIR, check_submission_deadlines, check_admin)
-app.register_blueprint(tasks_module.tasks_bp)
-
-scoreboard_module.init_scoreboard(get_filtered_users, check_admin)
-app.register_blueprint(scoreboard_module.scoreboard_bp)
-
-app.register_blueprint(profile_module.profile_bp)
-
-submission_policy.init_policy(TASKS_DIR)
-
-api_module.init_api(TASKS_DIR, URL)
-# bearer-token and HMAC authenticated, no cookies involved
-csrf.exempt(api_module.api_bp)
-app.register_blueprint(api_module.api_bp)
-
-git_module.init_git(CONFIG_DIR)
-csrf.exempt(git_module.git_bp)
-app.register_blueprint(git_module.git_bp, url_prefix='/git')
-
-@app.route('/')
 def index():
 	is_admin = check_admin()
 	userid = session.get('user_id') if 'logged_in' in session else None
-	
-	if is_admin:
-		task = db.list_all_tasks()
-	else:
-		task = db.list_tasks()
 
+	result_codes = submissions.result_codes(userid)
 	tasks = []
-	if task:
-		for t in task:
-			if is_admin:
-				task_id, task_name, available = t
+	for task in task_store.all_tasks(include_unavailable=is_admin):
+		task_data = task_files.load(task.path)
+		deadline_info = task_files.deadline_info(task_data) if task_data else None
+
+		task_status = None
+		result_code = result_codes.get(task.id)
+		if result_code is not None:
+			if result_code == 0:
+				task_status = 'success'
+			elif result_code > 0:
+				task_status = 'error'
 			else:
-				task_id, task_name = t
-				available = True
-			
-			task_path = db.get_task_path(task_id)
-			deadline_info = None
-			
-			if task_path:
-				task_file = os.path.join(TASKS_DIR, os.path.basename(task_path[0]))
-				if os.path.exists(task_file):
-					try:
-						with open(task_file) as f:
-							task_data = toml.load(f)
-						
-						submit_start = task_data['task'].get('submit_start', None)
-						submit_end = task_data['task'].get('submit_end', None)
-						
-						now = datetime.now(timezone.utc).replace(tzinfo=None)
-						
-						if submit_start:
-							start_time = datetime.strptime(submit_start, '%Y-%m-%dT%H:%M:%SZ')
-							if now < start_time:
-								delta = start_time - now
-								deadline_info = ('opens', delta)
-						
-						if submit_end and not deadline_info:
-							end_time = datetime.strptime(submit_end, '%Y-%m-%dT%H:%M:%SZ')
-							if now < end_time:
-								delta = end_time - now
-								deadline_info = ('closes', delta)
-					except Exception as e:
-						pass
-			
-			task_status = None
-			if userid:
-				result = db.get_user_task_result(userid, task_id)
-				if result is not None:
-					result_code = result[0]
-					if result_code == 0:
-						task_status = 'success'
-					elif result_code > 0:
-						task_status = 'error'
-					elif result_code < 0:
-						task_status = 'waiting'
-			
-			tasks.append((task_id, task_name, deadline_info, task_status, available))
+				task_status = 'waiting'
+
+		tasks.append((task.id, task.name, deadline_info, task_status, task.available))
 
 	return render_template('index.html', sessions=session, tasks=tasks, is_admin=is_admin)
 
-@app.route('/about')
+
 def about():
-	#read description.md from templates/
+	# the course description is an optional markdown file next to the page templates
 	description = None
-	if os.path.exists("templates/description.md"):
-		with open("templates/description.md") as f:
-			description = f.read()
-		description = markdown(description)
+	description_file = os.path.join(settings.WEB_DIR, 'templates', 'description.md')
+	if os.path.exists(description_file):
+		with open(description_file) as f:
+			description = markdown(f.read())
 
 	return render_template('about.html', sessions=session, description=description)
 
-@app.errorhandler(400)
-def page_bad_request(e):
-	return render_template('400.html'), 400
 
-@app.errorhandler(403)
-def page_forbidden(e):
-	return render_template('403.html'), 403
+# an evaluator reports at least every EVAL_POLL_SECONDS (30) while idle and after every submission
+EVALUATOR_STALE_SECONDS = int(os.getenv('HEALTH_EVALUATOR_STALE_SECONDS', '300'))
 
-@app.errorhandler(404)
-def page_not_found(e):
-	return render_template('404.html'), 404
 
-if __name__ == '__main__':
-	app.run(debug=False)
+def healthz():
+	"""For monitoring: 200 when the database answers and an evaluator was alive recently, else 503."""
+	try:
+		state = submissions.health()
+	except Exception:
+		logging.getLogger(__name__).exception('health check: database unavailable')
+		return jsonify({'status': 'error', 'database': False}), 503
+	seen = state['evaluator_seen_seconds']
+	evaluator_ok = seen is not None and (seen < EVALUATOR_STALE_SECONDS or state['running'] > 0)
+	body = dict(state, database=True, evaluator=evaluator_ok, status='ok' if evaluator_ok else 'degraded')
+	response = jsonify(body)
+	response.headers['Cache-Control'] = 'no-store'
+	return response, 200 if evaluator_ok else 503

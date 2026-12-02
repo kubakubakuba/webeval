@@ -31,6 +31,14 @@
 			background-color: rgba(255, 0, 0, 0.25) !important;
 		}
 		
+		.warning-line {
+			background-color: rgba(255, 193, 7, 0.2) !important;
+		}
+
+		.error-gutter {
+			width: 14px;
+		}
+
 		.error-line-gutter {
 			background-color: rgba(255, 0, 0, 0.3) !important;
 			color: #fff !important;
@@ -49,6 +57,18 @@
 		<summary>Task description (click)</summary>
 		{{ task_description | safe}}
 	</details>
+	<div class="alert alert-info" id="draft-banner" hidden>
+		You have code from <span id="draft-time"></span> that was not uploaded.
+		<button type="button" class="btn btn-sm btn-primary ms-2" data-call="restoreDraft">Restore it</button>
+		<button type="button" class="btn btn-sm btn-outline-secondary ms-1" data-call="discardDraft">Discard</button>
+	</div>
+	{% if from_history %}
+		<div class="alert alert-secondary">The editor contains an earlier submission from your history. Submitting uploads it again.</div>
+	{% endif %}
+	<div class="alert alert-danger" id="error-panel" hidden>
+		<strong>Problems found in your last submission:</strong>
+		<ul class="mb-0" id="error-list"></ul>
+	</div>
 	<div class="card">
 		<div class="card-body">
 			<form method="post" id="codeForm">
@@ -60,14 +80,14 @@
 				<div class="row">
 					<div class="col-8">
 						<div class="card card-btn">
-							<a href="#" onclick="submitForm();" class="card-body text-center text-decoration-none">
+							<a href="#" data-call="submitForm" class="card-body text-center text-decoration-none">
 								Submit
 							</a>
 						</div>
 					</div>
 					<div class="col-4">
 						<div class="card card-btn">
-							<a href="#" onclick="resetCode();" class="card-body text-center text-decoration-none">
+							<a href="#" data-call="resetCode" class="card-body text-center text-decoration-none">
 								Reset
 							</a>
 						</div>
@@ -79,58 +99,7 @@
 {% endblock content %}
 
 {% block cmirror %}
-	<script>
-		let textarea = document.getElementById('code');
-		let templateContent = {{template_code|tojson}};
-		let submissionContent = {{submission_code|tojson}};
-		let errorLog = {{error_log|tojson}};
-
-		if (submissionContent == null) {
-			submissionContent = templateContent;
-		}
-
-		let editor = CodeMirror(document.getElementById("codeMirror"), {
-			lineNumbers: true,
-			mode: "{% if language == 'c' %}text/x-csrc{% else %}gas{% endif %}",
-			lineWrapping: true,
-			viewportMargin: Infinity,
-			{% if user_theme and user_theme != 'default' %}theme: "{{ user_theme }}",{% endif %}
-			value: textarea.value
-		});
-
-		editor.setSize("auto", "auto");
-		editor.setValue(submissionContent);
-
-		//parse error for error lines
-		if (errorLog) {
-			//matches "On line 1 in your code:" or "line 5:"
-			const linePattern = /(?:On line|line)\s+(\d+)/gi;
-			let match;
-			const errorLines = new Set();
-			
-			while ((match = linePattern.exec(errorLog)) !== null) {
-				errorLines.add(parseInt(match[1]) - 1); //0 based idx
-			}
-			
-			//highlight
-			errorLines.forEach(lineNum => {
-				if (lineNum >= 0 && lineNum < editor.lineCount()) {
-					editor.addLineClass(lineNum, "background", "error-line");
-					editor.addLineClass(lineNum, "gutter", "error-line-gutter");
-				}
-			});
-		}
-
-		function submitForm() {
-			textarea.value = editor.getValue();
-			document.getElementById('codeForm').submit();
-		}
-
-		function resetCode() { //change from template code to submission code and vice versa
-			editor.setValue(templateContent);
-			let temp = templateContent;
-			templateContent = submissionContent;
-			submissionContent = temp;
-		}
-	</script>
+	<script type="application/json" id="page-data">{{ {"theme": user_theme, "language": language, "template_code": template_code, "submission_code": submission_code, "error_log": none if from_history else error_log,
+		"user_id": user_id, "task_id": task_id} | tojson }}</script>
+	<script defer src="{{ url_for('static', filename='js/submit.js') }}"></script>
 {% endblock %}

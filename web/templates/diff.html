@@ -1,0 +1,22 @@
+{% extends "base_wide.html" %}
+
+{% block title %}
+Compare submissions - {{ task.name if task else '' }}
+{% endblock title %}
+
+{% block content %}
+	<a href="/task/{{ old.taskid }}/history{% if old.userid != session['user_id'] %}?user={{ old.userid }}{% endif %}" class="back-link">
+		<svg width="20" height="20" style="vertical-align: middle; margin-right: 5px;">
+			<use href="/static/sprites.svg#back"></use>
+		</svg>
+		Back to Submissions
+	</a>
+
+	<h2>Changes from <a href="/submission/{{ old.id }}">#{{ old.id }}</a> to <a href="/submission/{{ new.id }}">#{{ new.id }}</a></h2>
+	<p class="text-muted">#{{ old.id }} uploaded {{ old.time | localtime }}, #{{ new.id }} uploaded {{ new.time | localtime }}</p>
+	{% if lines %}
+		<div class="diff">{% for kind, line in lines %}<div class="{{ kind }}">{{ line }}</div>{% endfor %}</div>
+	{% else %}
+		<p>The sources are identical.</p>
+	{% endif %}
+{% endblock content %}

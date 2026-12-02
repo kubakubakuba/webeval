@@ -23,37 +23,18 @@ if [ ! -f "$PROJECT_ROOT/.env" ]; then
 	exit 1
 fi
 
-echo "Creating Python virtual environment for web service..."
-cd "$PROJECT_ROOT/web"
-uv venv /opt/web-venv
+# Both environments are installed from the lock file (pyproject.toml + uv.lock), with the system
+# Python: an interpreter downloaded by uv would live under /root, unreadable for the services.
+export UV_PYTHON=/usr/bin/python3
+export UV_PYTHON_DOWNLOADS=never
+cd "$PROJECT_ROOT"
 
-echo "Installing web dependencies..."
-uv pip install --python /opt/web-venv/bin/python \
-	flask \
-	flask-mail \
-	gunicorn \
-	toml \
-	markdown \
-	psycopg2-binary \
-	python-dotenv \
-	pygments \
-	requests \
-	authlib \
-	argon2-cffi \
-	flask-wtf \
-	flask-limiter
+echo "Installing the web application environment (/opt/web-venv)..."
+UV_PROJECT_ENVIRONMENT=/opt/web-venv uv sync --frozen --no-dev --group web --no-editable
 
 echo ""
-echo "Creating Python virtual environment for evaluator service..."
-cd "$PROJECT_ROOT/evaluator"
-uv venv /opt/eval-venv
-
-echo "Installing evaluator dependencies..."
-uv pip install --python /opt/eval-venv/bin/python \
-	toml \
-	markdown \
-	psycopg2-binary \
-	python-dotenv
+echo "Installing the evaluator environment (/opt/eval-venv)..."
+UV_PROJECT_ENVIRONMENT=/opt/eval-venv uv sync --frozen --no-dev --no-editable
 
 echo ""
 echo "Checking bubblewrap (sandbox for submissions)..."
@@ -133,6 +114,9 @@ if ! runuser -u qtrvsim-eval -- env -C "$PROJECT_ROOT/evaluator" PYTHONDONTWRITE
 	exit 1
 fi
 echo "[OK] Sandbox works"
+
+echo ""
+"$SCRIPT_DIR/migrate_database.sh"
 
 echo ""
 echo "Installing systemd services..."

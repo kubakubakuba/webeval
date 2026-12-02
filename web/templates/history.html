@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}
+Submissions - {{ task.name }}
+{% endblock title %}
+
+{% block content %}
+	<a href="/task/{{ task.id }}" class="back-link">
+		<svg width="20" height="20" style="vertical-align: middle; margin-right: 5px;">
+			<use href="/static/sprites.svg#back"></use>
+		</svg>
+		Back to Task
+	</a>
+
+	<h2>Submissions: {{ task.name }}</h2>
+	{% if not own %}
+		<h5>User: {% if owner.display_name %}{{ owner.display_name }} ({{ owner.username }}){% else %}{{ owner.username }}{% endif %}</h5>
+	{% endif %}
+
+	{% if rows %}
+		<form method="get" id="diff-form" data-diff-form>
+			<p class="text-muted">Pick two submissions in the <em>old</em> and <em>new</em> columns to compare them.</p>
+			<table class="table table-sm align-middle" id="history-table">
+				<thead>
+					<tr>
+						<th>#</th><th>Uploaded</th><th>Result</th><th>Score</th><th></th>
+						<th title="Compare: older version">Old</th><th title="Compare: newer version">New</th><th></th>
+					</tr>
+				</thead>
+				<tbody>
+					{% for row in rows %}
+						{% set s = row.submission %}
+						<tr class="{% if row.is_best %}highlight-green{% endif %}">
+							<td>{{ s.id }}</td>
+							<td>{{ s.time | localtime }}</td>
+							<td>{{ row.result }}</td>
+							<td>{% if s.score is not none %}<code>{{ s.score }}</code>{% endif %}</td>
+							<td>
+								{% if row.is_best %}<span class="badge bg-success">best</span>{% endif %}
+								{% if row.is_last %}<span class="badge bg-secondary">last</span>{% endif %}
+							</td>
+							{% if row.has_source %}
+								<td><input type="radio" name="old" value="{{ s.id }}" class="form-check-input" {% if loop.index == 2 %}checked{% endif %} aria-label="Compare from submission {{ s.id }}"></td>
+								<td><input type="radio" name="new" value="{{ s.id }}" class="form-check-input" {% if loop.first %}checked{% endif %} aria-label="Compare to submission {{ s.id }}"></td>
+								<td class="text-nowrap">
+									<a href="/submission/{{ s.id }}">View</a>
+									&middot; <a href="/submission/{{ s.id }}/download">Download</a>
+									{% if own %}&middot; <a href="/submit/{{ task.id }}?from={{ s.id }}">Open in editor</a>{% endif %}
+								</td>
+							{% else %}
+								<td></td><td></td>
+								<td class="text-muted">source removed (old submission)</td>
+							{% endif %}
+						</tr>
+					{% endfor %}
+				</tbody>
+			</table>
+			{% if rows | length > 1 %}
+				<button type="button" class="btn btn-secondary" data-call="compareSubmissions">Compare selected</button>
+			{% endif %}
+		</form>
+	{% else %}
+		<p>No submissions yet.</p>
+	{% endif %}
+	<script defer src="{{ url_for('static', filename='js/history.js') }}"></script>
+{% endblock content %}

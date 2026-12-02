@@ -5,7 +5,6 @@ API Keys Management
 {% endblock title %}
 
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='api-icons.css') }}">
 
 <style>
 	.api-key-container {
@@ -160,7 +159,7 @@ API Keys Management
 		<h2>New API key</h2>
 		<div style="display: flex; align-items: center; gap: 8px;">
 			<code id="key-new" style="font-size: 12px; background-color: var(--bg-code); padding: 4px 8px; border-radius: 4px; word-break: break-all;">{{ new_key }}</code>
-			<button class="api-action-btn" onclick="copyToClipboard('key-new'); event.stopPropagation();" title="Copy to clipboard">
+			<button class="api-action-btn" data-copy-from="key-new" title="Copy to clipboard">
 				<svg class="api-icon api-icon-copy" width="16" height="16">
 					<use href="/static/sprites.svg#copy"></use>
 				</svg>
@@ -178,7 +177,7 @@ API Keys Management
 					<div class="form-group">
 						<input type="text" id="description" name="description" placeholder="e.g., CI/CD Pipeline Key" maxlength="255">
 					</div>
-					<div class="card card-btn" onclick="this.closest('form').submit();" style="cursor: pointer;">
+					<div class="card card-btn" data-submit="closest" style="cursor: pointer;">
 						<div class="card-body text-center">
 							Generate API Key
 						</div>
@@ -224,13 +223,13 @@ API Keys Management
 				</tr>
 			</thead>
 			<tbody>
-				{% for key in api_keys %}
+				{% for key, creator in api_keys %}
 				<tr style="border-bottom: 1px solid var(--border-color);">
-					<td style="padding: 12px;">{{ key[0] }}</td>
+					<td style="padding: 12px;">{{ key.id }}</td>
 					<td style="padding: 12px;">
 						<div style="display: flex; align-items: center; gap: 8px;">
-							<span id="desc-text-{{ key[0] }}">{{ key[6] if key[6] else '-' }}</span>
-							<button class="api-action-btn" onclick="editDescription({{ key[0] }}, '{{ key[6] if key[6] else '' }}'); event.stopPropagation();" title="Edit description">
+							<span id="desc-text-{{ key.id }}">{{ key.description if key.description else '-' }}</span>
+							<button class="api-action-btn" data-call="editDescription" data-key-id="{{ key.id }}" data-description="{{ key.description or '' }}" title="Edit description">
 								<svg class="api-icon api-icon-edit" width="16" height="16">
 									<use href="/static/sprites.svg#edit"></use>
 								</svg>
@@ -240,17 +239,17 @@ API Keys Management
 							</button>
 						</div>
 					</td>
-					<td style="padding: 12px;">{{ key[3] }}</td>
-					<td style="padding: 12px;">{{ key[4].strftime('%Y-%m-%d %H:%M') }}</td>
+					<td style="padding: 12px;">{{ creator }}</td>
+					<td style="padding: 12px;">{{ key.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
 					<td style="padding: 12px;">
-						{% if key[5] %}
-							{{ key[5].strftime('%Y-%m-%d %H:%M') }}
+						{% if key.last_used %}
+							{{ key.last_used.strftime('%Y-%m-%d %H:%M') }}
 						{% else %}
 							Never
 						{% endif %}
 					</td>
 					<td style="padding: 12px;">
-						{% if key[7] %}
+						{% if key.active %}
 						<svg class="status-icon-active" width="20" height="20">
 							<use href="/static/sprites.svg#enabled"></use>
 						</svg>
@@ -262,19 +261,19 @@ API Keys Management
 					</td>
 					<td style="padding: 12px;">
 						<div style="display: flex; align-items: center; gap: 8px;">
-							<code id="key-{{ key[0] }}" style="font-size: 12px; background-color: var(--bg-code); padding: 4px 8px; border-radius: 4px;">hidden</code>
+							<code id="key-{{ key.id }}" style="font-size: 12px; background-color: var(--bg-code); padding: 4px 8px; border-radius: 4px;">hidden</code>
 						</div>
 					</td>
 					<td style="padding: 12px; text-align: center;">
 						<div class="api-actions" style="justify-content: center;">
-							{% if key[7] %}
-							<a href="#" onclick="postTo('/admin/apikeys/toggle/{{ key[0] }}'); return false;" class="api-action-btn" title="Deactivate">
+							{% if key.active %}
+							<a href="#" data-post="/admin/apikeys/toggle/{{ key.id }}" class="api-action-btn" title="Deactivate">
 								<svg class="status-icon-disabled" width="18" height="18">
 									<use href="/static/sprites.svg#disable"></use>
 								</svg>
 							</a>
 							{% else %}
-							<a href="#" onclick="postTo('/admin/apikeys/toggle/{{ key[0] }}'); return false;" class="api-action-btn" title="Activate">
+							<a href="#" data-post="/admin/apikeys/toggle/{{ key.id }}" class="api-action-btn" title="Activate">
 								<svg class="status-icon-active" width="18" height="18">
 								<use href="/static/sprites.svg#enable"></use>
 								</svg>
@@ -282,7 +281,7 @@ API Keys Management
 							{% endif %}
 							<a href="#" 
 							   class="api-action-btn" 
-							   onclick="if (confirm('Are you sure you want to delete this API key? This action cannot be undone.')) postTo('/admin/apikeys/delete/{{ key[0] }}'); return false;"
+							   data-confirm="Are you sure you want to delete this API key? This action cannot be undone." data-post="/admin/apikeys/delete/{{ key.id }}"
 							   title="Delete">
 								<svg class="status-icon-disabled" width="18" height="18">
 									<use href="/static/sprites.svg#delete"></use>
@@ -300,42 +299,6 @@ API Keys Management
 
 </div>
 
-<script>
-function copyToClipboard(elementId) {
-	const element = document.getElementById(elementId);
-	const text = element.textContent;
-	
-	navigator.clipboard.writeText(text).then(function() {
-		const button = event.target;
-		const originalText = button.textContent;
-		button.textContent = '✓';
-		
-		setTimeout(function() {
-			button.textContent = originalText;
-		}, 1500);
-	}, function(err) {
-		alert('Failed to copy: ' + err);
-	});
-}
-
-function editDescription(keyId, currentDesc) {
-	const newDesc = prompt('Enter new description for API key:', currentDesc);
-	if (newDesc !== null) {
-		// Create form and submit
-		const form = document.createElement('form');
-		form.method = 'POST';
-		form.action = '/admin/apikeys/description/' + keyId;
-		
-		const input = document.createElement('input');
-		input.type = 'hidden';
-		input.name = 'description';
-		input.value = newDesc;
-		
-		form.appendChild(input);
-		document.body.appendChild(form);
-		form.submit();
-	}
-}
-</script>
+<script defer src="{{ url_for('static', filename='js/admin_apikeys.js') }}"></script>
 
 {% endblock content %}

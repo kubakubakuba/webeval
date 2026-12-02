@@ -65,7 +65,7 @@ User Management - Admin Panel
 			<h3>Import & Access Control</h3>
 			
 			Batch import users:
-			<div class="card card-btn" onclick="location.href='/admin/import';">
+			<div class="card card-btn" data-href="/admin/import">
 				<div class="card-body text-center">
 					<i class="bi bi-upload"></i> Batch Import Users from CSV
 				</div>
@@ -78,10 +78,10 @@ User Management - Admin Panel
 			<select id="ban-user-selector" class="form-select" aria-label="Ban user selector">
 				<option value="-">-</option>
 				{% for user in users %}
-					<option value="{{ user[0] }}">{{ user[1] }}</option>
+					<option value="{{ user.id }}">{{ user.username }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="postTo('/admin/ban/' + document.getElementById('ban-user-selector').value);">
+			<div class="card card-btn" data-post="/admin/ban/{ban-user-selector}">
 				<div class="card-body text-center">
 					Ban user
 				</div>
@@ -94,10 +94,10 @@ User Management - Admin Panel
 			<select id="unban-user-selector" class="form-select" aria-label="Unban user selector">
 				<option value="-">-</option>
 				{% for user in users %}
-					<option value="{{ user[0] }}">{{ user[1] }}</option>
+					<option value="{{ user.id }}">{{ user.username }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="postTo('/admin/unban/' + document.getElementById('unban-user-selector').value);">
+			<div class="card card-btn" data-post="/admin/unban/{unban-user-selector}">
 				<div class="card-body text-center">
 					Unban user
 				</div>
@@ -110,10 +110,10 @@ User Management - Admin Panel
 			<select id="reset-user-scores-selector" class="form-select" aria-label="Reset user scores selector">
 				<option value="-">-</option>
 				{% for user in all_users[::-1] %}
-					<option value="{{ user[0] }}">{{ user[1] }}</option>
+					<option value="{{ user.id }}">{{ user.username }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="postTo('/admin/resetresults/' + document.getElementById('reset-user-scores-selector').value);">
+			<div class="card card-btn" data-post="/admin/resetresults/{reset-user-scores-selector}">
 				<div class="card-body text-center">
 					Reset user scores
 				</div>
@@ -129,10 +129,10 @@ User Management - Admin Panel
 			<select id="reset-user-selector" class="form-select" aria-label="Reset user selector">
 				<option value="-">-</option>
 				{% for user in all_users[::-1] %}
-					<option value="{{ user[0] }}">{{ user[1] }}</option>
+					<option value="{{ user.id }}">{{ user.username }}</option>
 				{% endfor %}
 			</select>
-			<div class="card card-btn" onclick="postTo('/admin/resetorg/' + document.getElementById('reset-user-selector').value);">
+			<div class="card card-btn" data-post="/admin/resetorg/{reset-user-selector}">
 				<div class="card-body text-center">
 					Reset user organization and country
 				</div>
@@ -147,11 +147,11 @@ User Management - Admin Panel
 					<select id="set-org-selector" class="form-select" aria-label="Set organization selector">
 						<option value="-">-</option>
 						{% for user in all_users %}
-							<option value="{{ user[0] }}">
-								{% if user[7] is not none and user[6] is not none %}
-									{{user[1]}}: {{ user[7] }}@{{ user[6] }}
+							<option value="{{ user.id }}">
+								{% if user.group is not none and user.organization is not none %}
+									{{user.username}}: {{ user.group }}@{{ user.organization }}
 								{% else %}
-									{{user[1]}}: No org set
+									{{user.username}}: No org set
 								{% endif %}
 							</option>
 						{% endfor %}
@@ -162,7 +162,7 @@ User Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="postTo('/admin/setorg/' + document.getElementById('set-org-selector').value + '/' + document.getElementById('set-country-input').value + '/' + document.getElementById('set-org-input').value);">
+			<div class="card card-btn" data-post="/admin/setorg/{set-org-selector}/{set-country-input}/{set-org-input}">
 				<div class="card-body text-center">
 					Set organization for user
 				</div>
@@ -177,11 +177,11 @@ User Management - Admin Panel
 					<select id="set-group-selector" class="form-select" aria-label="Set group selector">
 						<option value="-">-</option>
 						{% for user in all_users %}
-							<option value="{{ user[0] }}">
-								{% if user[8] is not none %}
-									{{ user[8] }}({{user[1]}}): {{ user[7] }}@{{ user[6] }}
+							<option value="{{ user.id }}">
+								{% if user.display_name is not none %}
+									{{ user.display_name }}({{user.username}}): {{ user.group }}@{{ user.organization }}
 								{% else %}
-									{{user[1]}}: {{ user[7] }}@{{ user[6] }}
+									{{user.username}}: {{ user.group }}@{{ user.organization }}
 								{% endif %}
 							</option>
 						{% endfor %}
@@ -191,7 +191,7 @@ User Management - Admin Panel
 				</div>
 			</div>
 
-			<div class="card card-btn" onclick="postTo('/admin/setgroup/' + document.getElementById('set-group-selector').value + '/' + document.getElementById('set-group-input').value);">
+			<div class="card card-btn" data-post="/admin/setgroup/{set-group-selector}/{set-group-input}">
 				<div class="card-body text-center">
 					Set group for user
 				</div>
@@ -204,11 +204,11 @@ User Management - Admin Panel
 			<select id="toggle-submit-selector" class="form-select" aria-label="Toggle submit selector">
 				<option value="-">-</option>
 				{% for user in all_users %}
-					<option value="{{ user[0] }}">
-						{% if user[8] is not none %}
-							{{ user[8] }}({{user[1]}}): {{ user[9] }}
+					<option value="{{ user.id }}">
+						{% if user.display_name is not none %}
+							{{ user.display_name }}({{user.username}}): {{ user.can_submit }}
 						{% else %}
-							{{user[1]}}: {{ user[9] }}
+							{{user.username}}: {{ user.can_submit }}
 						{% endif %}
 					</option>
 				{% endfor %}
@@ -216,14 +216,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/1');">
+					<div class="card card-btn" data-post="/admin/togglesubmit/{toggle-submit-selector}/1">
 						<div class="card-body text-center">
 							Allow Submit
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/togglesubmit/' + document.getElementById('toggle-submit-selector').value + '/0');">
+					<div class="card card-btn" data-post="/admin/togglesubmit/{toggle-submit-selector}/0">
 						<div class="card-body text-center">
 							Disallow Submit
 						</div>
@@ -238,13 +238,13 @@ User Management - Admin Panel
 			<select id="toggle-displayname-selector" class="form-select" aria-label="Toggle display name selector">
 				<option value="-">-</option>
 				{% for user in all_users %}
-					{% set settings = user[10] if user[10] else {} %}
+					{% set settings = user.settings if user.settings else {} %}
 					{% set can_change = settings.get('can_change_display_name', true) %}
-					<option value="{{ user[0] }}">
-						{% if user[8] is not none %}
-							{{ user[8] }}({{user[1]}}): {{ can_change }}
+					<option value="{{ user.id }}">
+						{% if user.display_name is not none %}
+							{{ user.display_name }}({{user.username}}): {{ can_change }}
 						{% else %}
-							{{user[1]}}: {{ can_change }}
+							{{user.username}}: {{ can_change }}
 						{% endif %}
 					</option>
 				{% endfor %}
@@ -252,14 +252,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/1');">
+					<div class="card card-btn" data-post="/admin/toggledisplayname/{toggle-displayname-selector}/1">
 						<div class="card-body text-center">
 							Allow Display Name Change
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/toggledisplayname/' + document.getElementById('toggle-displayname-selector').value + '/0');">
+					<div class="card card-btn" data-post="/admin/toggledisplayname/{toggle-displayname-selector}/0">
 						<div class="card-body text-center">
 							Disallow Display Name Change
 						</div>
@@ -274,13 +274,13 @@ User Management - Admin Panel
 			<select id="toggle-apikey-selector" class="form-select" aria-label="Toggle API key selector">
 				<option value="-">-</option>
 				{% for user in all_users %}
-					{% set settings = user[10] if user[10] else {} %}
+					{% set settings = user.settings if user.settings else {} %}
 					{% set can_access = settings.get('can_access_api_keys', true) %}
-					<option value="{{ user[0] }}">
-						{% if user[8] is not none %}
-							{{ user[8] }}({{user[1]}}): {{ can_access }}
+					<option value="{{ user.id }}">
+						{% if user.display_name is not none %}
+							{{ user.display_name }}({{user.username}}): {{ can_access }}
 						{% else %}
-							{{user[1]}}: {{ can_access }}
+							{{user.username}}: {{ can_access }}
 						{% endif %}
 					</option>
 				{% endfor %}
@@ -288,14 +288,14 @@ User Management - Admin Panel
 
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/1');">
+					<div class="card card-btn" data-post="/admin/toggleapikey/{toggle-apikey-selector}/1">
 						<div class="card-body text-center">
 							Allow API Key Access
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/toggleapikey/' + document.getElementById('toggle-apikey-selector').value + '/0');">
+					<div class="card card-btn" data-post="/admin/toggleapikey/{toggle-apikey-selector}/0">
 						<div class="card-body text-center">
 							Disallow API Key Access
 						</div>
@@ -310,22 +310,22 @@ User Management - Admin Panel
 			<select id="filter-user-selector" class="form-select" aria-label="Filter user selector">
 				<option value="-">-</option>
 				{% for user in users %}
-					{% set settings = user[10] if user[10] else {} %}
+					{% set settings = user.settings if user.settings else {} %}
 					{% set can_change_display_name = settings.get('can_change_display_name', true) %}
 					{% set can_access_api_keys = settings.get('can_access_api_keys', true) %}
-					<option value="{{ user[0] }}">{{ user[1] }}{% if user[1] in filtered_usernames %} FILTERED{% endif %}</option>
+					<option value="{{ user.id }}">{{ user.username }}{% if user.hidden_from_scoreboard %} HIDDEN{% endif %}</option>
 				{% endfor %}
 			</select>
 			<div class="row">
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/filter/' + document.getElementById('filter-user-selector').value);">
+					<div class="card card-btn" data-post="/admin/filter/{filter-user-selector}">
 						<div class="card-body text-center">
 							Add to filter
 						</div>
 					</div>
 				</div>
 				<div class="col-md-6">
-					<div class="card card-btn" onclick="postTo('/admin/unfilter/' + document.getElementById('filter-user-selector').value);">
+					<div class="card card-btn" data-post="/admin/unfilter/{filter-user-selector}">
 						<div class="card-body text-center">
 							Remove from filter
 						</div>

@@ -3,7 +3,7 @@
 Stored formats in users.password / users.email:
 	$argon2id$...                 argon2id(value), the salt is part of the hash string
 	legacy$$argon2id$...          argon2id(sha512(value + salt)), old hashes wrapped by
-	                              scripts/migrate_password_hashes.py, upgraded on next use
+	                              migration 0002 (webeval_common), upgraded on next use
 	<128 hex chars>               old sha512(value + salt), before the migration has run
 	'' or '!...'                  no password login possible
 """

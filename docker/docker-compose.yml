@@ -59,6 +59,7 @@ services:
       - TEMPLATES_DIR=/data/S_templates
       - TASKS_DIR=/data/tasks
       - DB_INITIAL_DATA_MOUNTED=${DB_INITIAL_DATA:+/docker-init/data/initial_data.sql}
+      - DB_INITIAL_DATA_REVISION=${DB_INITIAL_DATA_REVISION:-0001}
       - GIT_WEBHOOK_SECRET=${GIT_WEBHOOK_SECRET}
       - GIT_PROVIDER_TOKEN=${GIT_PROVIDER_TOKEN}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
@@ -113,6 +114,7 @@ services:
       - DB_SSLMODE=disable
       - TASKS_DIR=/data/tasks
       - TEMPLATES_DIR=/data/templates
+      - SOURCE_RETENTION_DAYS=${SOURCE_RETENTION_DAYS:-365}
     volumes:
       - ${TASKS_DIR:-../tasks}:/data/tasks:ro
       - ${TEMPLATES_DIR:-../S_templates}:/data/templates:ro

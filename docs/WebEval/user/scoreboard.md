@@ -6,6 +6,10 @@ outline: deep
 
 This page shows the scoreboard of all users across all tasks.
 
+A task's scoreboard can be frozen by the course staff before its deadline: it then shows only the
+results of solutions uploaded before the freeze time (stated under the task name). Your own latest
+score is still shown on the task page.
+
 ![scoreboard](../img/scoreboard.png)
 
 # Scoring algorithm

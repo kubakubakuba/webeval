@@ -123,7 +123,7 @@ Submission Statistics - Admin Panel
 				<div class="filter-group" style="flex: 0; min-width: 150px;">
 					<label>&nbsp;</label>
 					<div class="card">
-						<a href="javascript:void(0);" onclick="this.closest('form').submit();" class="card-body text-center text-decoration-none">
+						<a href="#" data-submit="closest" class="card-body text-center text-decoration-none">
 							<i class="bi bi-funnel"></i> Apply Filters
 						</a>
 					</div>
@@ -161,16 +161,16 @@ Submission Statistics - Admin Panel
 						{% if stats %}
 							{% for stat in stats %}
 								<tr>
-									<td>{{ stat[0] }}</td>
-									<td>{{ stat[1] if stat[1] else '-' }}</td>
-									<td>{{ stat[2] if stat[2] else '-' }}</td>
-									<td>{{ stat[3] if stat[3] else '-' }}</td>
+									<td>{{ stat.username }}</td>
+									<td>{{ stat.display_name if stat.display_name else '-' }}</td>
+									<td>{{ stat.organization if stat.organization else '-' }}</td>
+									<td>{{ stat.group if stat.group else '-' }}</td>
 									<td>
-										<a href="/task/{{ stat[5] }}">{{ stat[4] }}</a>
+										<a href="/task/{{ stat.task_id }}">{{ stat.task_name }}</a>
 									</td>
-									<td><strong>{{ stat[6] }}</strong></td>
-									<td>{{ stat[7].strftime('%Y-%m-%d %H:%M:%S') if stat[7] else '-' }}</td>
-									<td>{{ stat[8].strftime('%Y-%m-%d %H:%M:%S') if stat[8] else '-' }}</td>
+									<td><strong>{{ stat.submission_count }}</strong></td>
+									<td>{{ stat.first_submission_time.strftime('%Y-%m-%d %H:%M:%S') if stat.first_submission_time else '-' }}</td>
+									<td>{{ stat.last_submission_time.strftime('%Y-%m-%d %H:%M:%S') if stat.last_submission_time else '-' }}</td>
 								</tr>
 							{% endfor %}
 						{% else %}

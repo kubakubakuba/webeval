@@ -60,8 +60,28 @@ You will see that the solution is being evaluated:
 
 ![pending](../img/pending.png)
 
-And after a while you can see the page reload and the loaderboard update:
+While it waits, the status tells you how many submissions are ahead of yours in the queue, and when
+it is being evaluated. After a while you can see the page reload and the leaderboard update:
 
 ![leaderboard2](../img/leaderboard2.png)
 
 If you do not see an `Accepted` status, check some other possible errors [here](./results).
+
+When the assembler or the compiler reports errors, the editor marks the lines (hover over the red
+dot for the message) and lists them above the editor; click a line number to jump to it.
+
+### Unsent code is kept
+
+The editor keeps your code in the browser while it differs from your last upload. If you close the
+tab, your session expires or an upload is refused, the next time you open the task's editor it
+offers to restore the code.
+
+## Your submissions
+
+`All your submissions` on the task page lists every upload with its time, result and score; your
+best one is green. For each you can view the source and the evaluation log, download it, or open it
+in the editor to continue from that version. Pick two submissions in the `Old` and `New` columns and
+click `Compare selected` to see what changed between them.
+
+Sources of old submissions (by default older than a year) that are neither your last nor your best
+one are removed; their results stay in the list.

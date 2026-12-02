@@ -1,0 +1,49 @@
+{% extends "codemirror.html" %}
+
+{% block title %}
+Submission #{{ submission.id }}
+{% endblock title %}
+
+{% block content %}
+	<a href="/task/{{ submission.taskid }}/history{% if not own %}?user={{ submission.userid }}{% endif %}" class="back-link">
+		<svg width="20" height="20" style="vertical-align: middle; margin-right: 5px;">
+			<use href="/static/sprites.svg#back"></use>
+		</svg>
+		Back to Submissions
+	</a>
+
+	<h2>Submission #{{ submission.id }}{% if task %}: {{ task.name }}{% endif %}</h2>
+	{% if not own and owner %}
+		<h5>User: {% if owner.display_name %}{{ owner.display_name }} ({{ owner.username }}){% else %}{{ owner.username }}{% endif %}</h5>
+	{% endif %}
+	<p>
+		Uploaded {{ submission.time | localtime }} &middot; {{ result }}
+		{% if submission.score is not none %} &middot; score <code>{{ submission.score }}</code>{% endif %}
+	</p>
+
+	{% if submission.file is not none %}
+		<p>
+			<a href="/submission/{{ submission.id }}/download">Download</a>
+			{% if own %}&middot; <a href="/submit/{{ submission.taskid }}?from={{ submission.id }}">Open in editor</a>{% endif %}
+		</p>
+		<div class="card mb-3">
+			<div class="card-body"><div id="codeMirror"></div></div>
+		</div>
+	{% else %}
+		<p class="text-muted">The source of this submission was removed (old submissions are not kept).</p>
+	{% endif %}
+
+	{% if submission.log %}
+		<h5>Evaluation log</h5>
+		<div class="card">
+			<div class="card-body" id="logCodeMirror"></div>
+		</div>
+	{% endif %}
+{% endblock content %}
+
+{% block cmirror %}
+	<script type="application/json" id="page-data">{{ {"theme": user_theme, "language": language,
+		"source": submission.file, "log": submission.log} | tojson }}</script>
+	<script defer src="{{ url_for('static', filename='js/log_mode.js') }}"></script>
+	<script defer src="{{ url_for('static', filename='js/submission.js') }}"></script>
+{% endblock %}

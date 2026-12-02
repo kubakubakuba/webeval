@@ -3,51 +3,48 @@ SSO Authentication Module for CTU FEL OpenID Connect
 Handles SSO login, account linking, and callback processing.
 """
 
+import time
+
 from flask import Blueprint, redirect, url_for, session, request, render_template, current_app
-from authlib.integrations.flask_client import OAuth
-import db
+from store import users
+import settings
+from extensions import oauth
 from auth import start_session
-import os
-from datetime import datetime, timezone
 
 sso_bp = Blueprint('sso', __name__)
 
-oauth = None
-OIDC_CLIENT_ID = os.getenv('OIDC_CLIENT_ID')
-OIDC_CLIENT_SECRET = os.getenv('OIDC_CLIENT_SECRET')
-OIDC_SERVER_URL = os.getenv('OIDC_SERVER_URL', 'https://auth-test.fel.cvut.cz')  #default to test
-OIDC_REDIRECT_URI = None
 
 def init_sso(app):
-	"""Initialize SSO OAuth client."""
-	global oauth, OIDC_REDIRECT_URI
-	
-	oauth = OAuth(app)
-	OIDC_REDIRECT_URI = os.getenv('OIDC_REDIRECT_URI', f"{os.getenv('BASE_URL')}/sso/callback")
-	
-	#register CTU FEL OIDC client
+	"""Register the CTU FEL OpenID Connect client (settings from app.config)."""
+	oauth.init_app(app)
 	oauth.register(
 		name='ctu_fel',
-		client_id=OIDC_CLIENT_ID,
-		client_secret=OIDC_CLIENT_SECRET,
-		server_metadata_url=f'{OIDC_SERVER_URL}/realms/fel/.well-known/openid-configuration',
+		client_id=app.config['OIDC_CLIENT_ID'],
+		client_secret=app.config['OIDC_CLIENT_SECRET'],
+		server_metadata_url=f"{app.config['OIDC_SERVER_URL']}/realms/fel/.well-known/openid-configuration",
 		client_kwargs={
 			'scope': 'openid'
-		}
+		},
+		overwrite=True,
 	)
+
+
+def sso_configured():
+	return bool(settings.get('OIDC_CLIENT_ID'))
 
 
 @sso_bp.route('/login')
 def sso_login():
 	"""Initiate SSO login flow."""
-	if not oauth:
+	if not sso_configured():
 		return render_template('error.html', error='SSO is not configured'), 500
 	
 	# Store intended action in session (login vs link)
 	session['sso_action'] = request.args.get('action', 'login')
+	session['sso_next'] = request.args.get('next')
 	
 	# Use configured redirect URI (from env var) instead of generating from request
-	redirect_uri = OIDC_REDIRECT_URI if OIDC_REDIRECT_URI else url_for('sso.sso_callback', _external=True)
+	redirect_uri = settings.get('OIDC_REDIRECT_URI') or url_for('sso.sso_callback', _external=True)
 	
 	# Redirect to CTU FEL authorization page
 	return oauth.ctu_fel.authorize_redirect(redirect_uri)
@@ -56,7 +53,7 @@ def sso_login():
 @sso_bp.route('/callback')
 def sso_callback():
 	"""Handle SSO callback after authentication."""
-	if not oauth:
+	if not sso_configured():
 		return render_template('error.html', error='SSO is not configured'), 500
 	
 	try:
@@ -79,6 +76,8 @@ def sso_callback():
 		# Get intended action
 		action = session.pop('sso_action', 'login')
 		
+		if action == 'reauth':
+			return _handle_sso_reauth(sso_username)
 		if action == 'link':
 			# User is linking SSO to existing account
 			return _handle_sso_link(sso_username, full_name)
@@ -94,9 +93,9 @@ def sso_callback():
 def _handle_sso_login(sso_username, full_name, given_name, family_name):
 	"""Handle SSO login - either login existing account, show selector, or show error."""
 	# Check if accounts with this SSO exist
-	users = db.get_all_users_by_sso('ctu_fel', sso_username)
-	
-	if not users:
+	accounts = users.by_sso('ctu_fel', sso_username)
+
+	if not accounts:
 		# No account linked to this SSO
 		# Store SSO info temporarily for potential account creation/linking
 		session['sso_temp'] = {
@@ -108,15 +107,14 @@ def _handle_sso_login(sso_username, full_name, given_name, family_name):
 		}
 		return redirect(url_for('sso.sso_not_linked'))
 	
-	elif len(users) == 1:
+	elif len(accounts) == 1:
 		# Single account found - log in directly
-		user = users[0]
-		user_id, username, display_name, organization, group, verified, can_submit = user
-		
-		if not verified:
+		user = accounts[0]
+
+		if not user.verified:
 			return render_template('error.html', error='Your account is not verified'), 403
-		
-		start_session(user_id, username, 'sso')
+
+		start_session(user.id, user.username, 'sso')
 		return redirect('/')
 	
 	else:
@@ -126,18 +124,29 @@ def _handle_sso_login(sso_username, full_name, given_name, family_name):
 			'full_name': full_name,
 			'accounts': [
 				{
-					'id': str(user[0]),
-					'username': user[1],
-					'display_name': user[2],
-					'organization': user[3],
-					'group': user[4],
-					'verified': user[5],
-					'can_submit': user[6]
+					'id': str(user.id),
+					'username': user.username,
+					'display_name': user.display_name,
+					'organization': user.organization,
+					'group': user.group,
+					'verified': user.verified,
+					'can_submit': user.can_submit
 				}
-				for user in users
+				for user in accounts
 			]
 		}
 		return redirect(url_for('sso.sso_account_selector'))
+
+
+def _handle_sso_reauth(sso_username):
+	"""Confirm the identity of the logged-in user with the SSO account linked to it."""
+	from login import safe_next
+	next_url = safe_next(session.pop('sso_next', None))
+	user = users.get(session.get('user_id')) if 'logged_in' in session else None
+	if user is None or user.sso_provider != 'ctu_fel' or user.sso_identifier != sso_username:
+		return render_template('error.html', error='This SSO account is not linked to your account.'), 403
+	session['auth_time'] = int(time.time())
+	return redirect(next_url)
 
 
 def _handle_sso_link(sso_username, full_name):
@@ -149,7 +158,7 @@ def _handle_sso_link(sso_username, full_name):
 	user_id = session['user_id']
 	
 	# Link SSO to current account (allows multiple accounts per SSO)
-	success = db.link_sso_to_user(user_id, 'ctu_fel', sso_username, full_name)
+	success = users.link_sso(user_id, 'ctu_fel', sso_username, full_name)
 	
 	if success:
 		return redirect(url_for('profile.profile', sso_linked=True))
@@ -185,7 +194,7 @@ def sso_account_selector():
 						 sessions=session)
 
 
-@sso_bp.route('/select-account/<user_id>', methods=['POST'])
+@sso_bp.route('/select-account/<user_id:user_id>', methods=['POST'])
 def sso_select_account(user_id):
 	"""Select an account from the account selector."""
 	accounts_data = session.get('sso_accounts')
@@ -219,17 +228,13 @@ def sso_unlink():
 	
 	user_id = session['user_id']
 	
-	# Check if user has password login enabled
-	user = db.get_user_by_id(user_id)
-	if user and len(user) > 12:  # Check if SSO fields exist
-		# Get password_login_enabled from user tuple
-		sso_status = db.get_user_sso_status(user_id)
-		if sso_status and not sso_status['password_login_enabled']:
-			return render_template('error.html', 
-				error='Cannot unlink SSO: password login is disabled. Enable password login first.'), 400
-	
-	# Unlink SSO
-	success = db.unlink_sso_from_user(user_id)
+	# an SSO-only account would be locked out
+	user = users.get(user_id)
+	if user is not None and not user.password_login_enabled:
+		return render_template('error.html',
+			error='Cannot unlink SSO: password login is disabled. Enable password login first.'), 400
+
+	success = users.unlink_sso(user_id)
 	
 	if success:
 		return redirect(url_for('profile.profile', sso_unlinked=True))

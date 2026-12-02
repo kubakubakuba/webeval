@@ -179,7 +179,7 @@ class Evaluator():
 						timed_out = True
 						break
 
-					if self.sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
+					if self.sim is not None and self.sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
 						assembly_error = True
 						break
 
@@ -231,25 +231,25 @@ class Evaluator():
 				print(f"Error: {e.filename} - {e.strerror}.")
 
 		except Exception as e:
-			if self.sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
+			if self.sim is not None and self.sim.get_result() == 5: #qtrvsim.py error code for integrated assembly error
 				error_log = f"An error occurred during evaluation:\n"
 				error_log += f"Error in integrated assembly.\n"
 
-				error_line_nums = re.findall(r'.*:(\d+):error:.*', self.sim.error_log)
+				error_line_nums = re.findall(r'.*:(\d+):error:.*', self.sim.error_log, re.MULTILINE)
 				error_line_nums = [int(num) for num in error_line_nums]
 
-				error_types = re.findall(r'.*:\d+:error:(.*)$', self.sim.error_log)
+				error_types = re.findall(r'.*:\d+:error:(.*)$', self.sim.error_log, re.MULTILINE)
 
 				error_lines = []
 				if os.path.exists(filepath):
-					with open(filepath, 'r') as f:
+					with open(filepath, 'r', encoding='utf-8', errors='replace') as f:
 						lines = f.readlines()
 						for num in error_line_nums:
-							error_lines.append(lines[num-1].strip())
+							error_lines.append(lines[num-1].strip() if 0 < num <= len(lines) else "")
 
 				for i, err in enumerate(error_lines):
 					error_log += f"On line {error_line_nums[i]} in your code:\n"
-					error_log += f"{error_types[0]}\nhere -->" + err + "\n"
+					error_log += f"{error_types[i] if i < len(error_types) else ''}\nhere -->" + err + "\n"
 
 				error_log += f"\nPlease check your code and try again.\n"
 				error_log += f"\nPlease note, that %lo and %hi are not yet supported in the integrated assembly, and will thus throw an assembly error when no Makefile for compilation is present at the task.\n"
@@ -265,7 +265,7 @@ class Evaluator():
 				error_log += f"{type(e).__name__}\n"
 				error_log += f"Message: {e}\n"
 				error_log += f"Traceback: {traceback.format_exc()}\n"
-				error_log += f"Please create an issue with this error on GitLab: https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/issues/new?issue[title]=Error%20in%20evaluator%20uid%20{s[4]}%20tid{s[1]}&issue[description]={type(e).__name__}%0A{urllib.parse.quote(str(traceback.format_exc()), safe='')}%0A{urllib.parse.quote(str(e), safe='')}"
+				error_log += f"Please create an issue with this error on GitLab: https://gitlab.fel.cvut.cz/b35apo/qtrvsim-eval-web/-/issues/new?issue[title]=Error%20in%20local%20evaluator%20{urllib.parse.quote(os.path.basename(task_file), safe='')}&issue[description]={type(e).__name__}%0A{urllib.parse.quote(str(traceback.format_exc()), safe='')}%0A{urllib.parse.quote(str(e), safe='')}"
 
 				self.log = error_log
 				self.result = 99

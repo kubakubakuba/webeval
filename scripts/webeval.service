@@ -12,7 +12,8 @@ Environment="PATH=/opt/web-venv/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="TEMPLATES_DIR=PROJECT_ROOT/S_templates"
 Environment="TASKS_DIR=PROJECT_ROOT/tasks"
 Environment="PYTHONDONTWRITEBYTECODE=1"
-ExecStart=/opt/web-venv/bin/gunicorn --workers 4 --bind 127.0.0.1:8000 --timeout 120 app:app
+Environment="PYTHONUTF8=1"
+ExecStart=/opt/web-venv/bin/gunicorn --workers 4 --bind 127.0.0.1:8000 --timeout 120 wsgi:app
 Restart=always
 RestartSec=10
 

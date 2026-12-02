@@ -50,3 +50,7 @@ build/
 tmp/
 temp/
 *.tmp
+
+# local Python environments
+.venv/
+.uv-cache/

@@ -1,0 +1,52 @@
+[project]
+name = "qtrvsim-eval-web"
+version = "0.1.0"
+description = "QtRVSim web evaluator: web application, evaluator service and shared database layer"
+requires-python = ">=3.11"
+# shared by the web application and the evaluator (database layer, task files)
+dependencies = [
+	"sqlalchemy>=2.0",
+	"alembic>=1.13",
+	"psycopg[binary]>=3.2",
+	"python-dotenv>=1.0",
+	"toml>=0.10",
+]
+
+[dependency-groups]
+# web application only:  uv sync --frozen --no-dev --group web
+web = [
+	"flask>=3.0",
+	"flask-mail>=0.10",
+	"flask-wtf>=1.2",
+	"flask-limiter>=3.5",
+	"authlib>=1.3",
+	"argon2-cffi>=23.1",
+	"gunicorn>=22.0",
+	"markdown>=3.5",
+	"pygments>=2.17",
+	"requests>=2.31",
+]
+# tests:  uv sync --all-groups && uv run pytest
+dev = [
+	"pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["common/webeval_common"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# web/ and evaluator/ are flat module directories (run from their own directory in production)
+pythonpath = ["web", "evaluator"]
+markers = [
+	"db: needs a PostgreSQL server (TEST_PG_ADMIN_URL)",
+	"sandbox: needs a working bubblewrap sandbox",
+	"toolchain: needs qtrvsim_cli and the RISC-V toolchain",
+]
+filterwarnings = [
+	"ignore::DeprecationWarning:flask_limiter.*",
+]

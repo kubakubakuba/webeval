@@ -23,7 +23,7 @@ Your solution took too long to execute, try to optimize your code.
 ### Assembly error
 ![assembly error](../img/asmerr.png)
 
-There is a syntax error in your code, on the lines highlighted in the error log.
+There is a syntax error in your code, on the lines highlighted in the error log. The editor marks the same lines when you open it again.
 
 ### Cache errors
 

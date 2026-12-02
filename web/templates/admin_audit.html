@@ -1,0 +1,33 @@
+{% extends "base_wide.html" %}
+
+{% block title %}
+Audit log
+{% endblock title %}
+
+{% block content %}
+	<h3>Audit log</h3>
+	<form method="get" class="row g-2 mb-3">
+		<div class="col-auto"><input class="form-control" name="actor" placeholder="Username" value="{{ request.args.get('actor', '') }}"></div>
+		<div class="col-auto"><input class="form-control" name="action" placeholder="Action (e.g. admin.ban)" value="{{ request.args.get('action', '') }}"></div>
+		<div class="col-auto"><button class="btn btn-secondary" type="submit">Filter</button></div>
+	</form>
+	<table class="table table-sm">
+		<thead>
+			<tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th><th>IP</th></tr>
+		</thead>
+		<tbody>
+			{% for entry in entries %}
+				<tr>
+					<td>{{ entry.time.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+					<td>{{ entry.actor or '-' }}</td>
+					<td><code>{{ entry.action }}</code></td>
+					<td>{{ entry.target or '' }}</td>
+					<td><code>{{ entry.details | tojson if entry.details else '' }}</code></td>
+					<td>{{ entry.ip or '' }}</td>
+				</tr>
+			{% else %}
+				<tr><td colspan="6">No entries.</td></tr>
+			{% endfor %}
+		</tbody>
+	</table>
+{% endblock content %}

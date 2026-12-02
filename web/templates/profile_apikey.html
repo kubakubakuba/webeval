@@ -115,7 +115,7 @@ API Key Management
 				{% if new_api_key %}
 				<div class="api-key-box">
 					<span class="api-key-text">{{ new_api_key }}</span>
-					<button class="copy-btn" onclick="copyToClipboard('{{ new_api_key }}')">Copy</button>
+					<button class="copy-btn" data-copy="{{ new_api_key }}">Copy</button>
 				</div>
 				<div class="warning-box">
 					<strong>Copy your API key now.</strong> It is stored only as a hash and will not be shown again.
@@ -135,13 +135,13 @@ API Key Management
 					</div>
 				{% endif %}
 
-				<div class="card card-btn action-card" onclick="if(confirm('This will invalidate your current API key. Continue?')) { document.getElementById('generate-form').submit(); }">
+				<div class="card card-btn action-card" data-confirm="This will invalidate your current API key. Continue?" data-submit="generate-form">
 					<div class="card-body text-center">
 						{% if is_expired %}Generate New Key{% else %}Regenerate Key{% endif %}
 					</div>
 				</div>
 
-				<div class="card card-btn action-card" onclick="if(confirm('Are you sure you want to revoke your API key? This action cannot be undone.')) { document.getElementById('revoke-form').submit(); }">
+				<div class="card card-btn action-card" data-confirm="Are you sure you want to revoke your API key? This action cannot be undone." data-submit="revoke-form">
 					<div class="card-body text-center" style="color: #dc3545;">
 						Revoke Key
 					</div>
@@ -153,7 +153,7 @@ API Key Management
 			{% else %}
 				<p>You don't have an API key yet.</p>
 
-				<div class="card card-btn action-card" onclick="document.getElementById('generate-form').submit()">
+				<div class="card card-btn action-card" data-submit="generate-form">
 					<div class="card-body text-center">
 						Generate API Key
 					</div>
@@ -186,14 +186,5 @@ API Key Management
 		</div>
 	</div>
 
-	<script>
-		function copyToClipboard(text) {
-			navigator.clipboard.writeText(text).then(function() {
-				alert('API key copied to clipboard!');
-			}, function(err) {
-				alert('Failed to copy API key');
-			});
-		}
-	</script>
 
 {% endblock content %}

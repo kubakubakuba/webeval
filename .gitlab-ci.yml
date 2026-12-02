@@ -1,0 +1,37 @@
+# Test suite: web application, migrations, evaluator (sandbox + simulator).
+#
+# The sandbox and end-to-end evaluator tests need unprivileged user namespaces inside the job
+# container (bubblewrap). On runners that do not allow them these tests are reported as skipped;
+# a runner with `security_opt = ["seccomp=unconfined", "apparmor=unconfined"]` (or the profile in
+# docker/evaluator/seccomp-bwrap.json) runs them too.
+
+stages:
+  - test
+
+tests:
+  stage: test
+  image: debian:trixie
+  services:
+    - name: postgres:13-alpine
+      alias: postgres
+  variables:
+    POSTGRES_PASSWORD: postgres
+    TEST_PG_ADMIN_URL: postgresql+psycopg://postgres:postgres@postgres:5432/postgres
+    UV_CACHE_DIR: .uv-cache
+    UV_LINK_MODE: copy
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache]
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends ca-certificates curl python3 make gcc-riscv64-unknown-elf qtrvsim bubblewrap procps
+    - curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+    # the tests run as an unprivileged user, like the evaluator service
+    - useradd --create-home tester && chown -R tester .
+  script:
+    - su tester -c "uv sync --frozen --all-groups && uv run pytest -rs --junitxml=report.xml"
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml

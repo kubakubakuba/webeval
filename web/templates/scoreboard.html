@@ -65,6 +65,9 @@ Scoreboard
 			
 			{% for task, submissions in submissions.items() %}
 				<h3>{{ task }}</h3>
+				{% if task in frozen %}
+					<p class="small text-muted">Frozen: results uploaded before {{ frozen[task].strftime('%d.%m. %Y %H:%M') }}</p>
+				{% endif %}
 				<table class="table table-striped">
 					<thead>
 						<tr>

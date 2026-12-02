@@ -59,76 +59,7 @@ Some of the information below may be outdated. Please check the wiki for up to d
 
 ## Database structure
 
-### Users table
-| Field              | Type    | Length | Default        |
-|--------------------|---------|--------|----------------|
-| id                 | int     | 32     | AUTO_INCREMENT |
-| username           | varchar | 128    | None           |
-| password           | varchar | 128    | None           |
-| email              | varchar | 128    | None           |
-| salt               | varchar | 128    | None           |
-| verification_code  | varchar | 128    | None           |
-| user_verified      | tinyint | 1      | 0              |
-| admin              | boolean | 1      | false          |
-| display_name	     | varchar | 64     | None           |
-| country            | varchar | 128    | None           |
-| organization       | varchar | 256    | None           |
-| group			     | varchar | 128    | None           |
-| visibility         | int     | 32     | 0              |
-
-Email is a hash of the email adress, so it allows users to send a password to their email adress.
-
-Visibility is either 0 (private) or 1 (visible to the same group and organization members) or 2 (visible to the whole organization) or 3 (visible to everyone).
-
-### Submissions table
-
-| Field        | Type       | Length | Default             |
-|--------------|------------|--------|---------------------|
-| id           | int        | 64     | AUTO_INCREMENT      |
-| userid       | int        | 64     | None                |
-| taskid       | int        | 64     | None                |
-| file         | text       |        | None                |
-| evaluated    | boolean    | 1      | false               |
-| time         | datetime   | None   | current_timestamp() |
-
-User submits a task -> a submission is created. An evaluator evaluates the tasks in the order they came in the database.
-After a task is evaluated, it is marked as evaluated, so it is not evaluated more than one time. An evaluation log is created. The evaluated submissions is deleted from the database, and written into the results table.
-
-Result file 
-
-### Results
-
-| Field        | Type       | Length | Default             |
-|--------------|------------|--------|---------------------|
-| userid       | int        | 64     | PRIMARY             |
-| taskid       | int        | 64     | PRIMARY             |
-| result_file  | text       | 64     | NULL                |
-| last_source  | text       |        | NULL                |
-| best_source  | text       |        | NULL                |
-| score_best   | int        | 32     |                     |
-| score_last   | int        | 32     |                     |
-| time         | datetime   | None   | current_timestamp() |
-| result       | smallint   | 16     | -1                  |
-
-User submits a task -> a submission is created. An evaluator evaluates the tasks in the order they came in the database.
-After a task is evaluated, it is marked as evaluated, so it is not evaluated more than one time. An evaluation log is created.
-
-### Tasks table
-
-| Field     | Type    | Length | Default        |
-|-----------|---------|--------|----------------|
-| id        | int     | 64     | AUTO_INCREMENT |
-| name      | varchar | 64     | None           |
-| path      | varchar | 256    | None           |
-| available | tinyint | 1      | 1              |
-| sequence  | int     | 64     | 0              |
-
-### Triggers
-
-Triggers have been added for better database management. The triggers are used to delete old submissions, and to update the results table.
-
-Database is running PostgreSQL 16 on port 5432.
-Release app is running on a Eval-Comparch VPS [https://eval.comparch.edu.cvut.cz](https://eval.comparch.edu.cvut.cz).
+See [docs/WebEval/dev/database.md](docs/WebEval/dev/database.md).
 
 ## Task creation
 Tasks will be stored in toml format, with structure similar to this one (rewritten it to make it more readable, user friendly).

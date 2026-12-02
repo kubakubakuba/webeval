@@ -64,7 +64,7 @@ Admin Panel
 	<div class="row gy-4">
 		<!-- Users Management -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/users';">
+			<div class="card admin-card text-center" data-href="/admin/users">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-people"></i>
@@ -80,7 +80,7 @@ Admin Panel
 		
 		<!-- Tasks Management -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/tasks';">
+			<div class="card admin-card text-center" data-href="/admin/tasks">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-list-task"></i>
@@ -96,7 +96,7 @@ Admin Panel
 		
 		<!-- API Keys Management -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/apikeys';">
+			<div class="card admin-card text-center" data-href="/admin/apikeys">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-key"></i>
@@ -112,7 +112,7 @@ Admin Panel
 
 		<!-- Submissions Toggle -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="postTo('/admin/toggle/submit/');">
+			<div class="card admin-card text-center" data-post="/admin/toggle/submit/">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-toggle-{% if submit_disabled %}off{% else %}on{% endif %}"></i>
@@ -130,7 +130,7 @@ Admin Panel
 		
 		<!-- Task Editor -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/editor';">
+			<div class="card admin-card text-center" data-href="/admin/editor">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-pencil-square"></i>
@@ -146,7 +146,7 @@ Admin Panel
 		
 		<!-- Templates Editor -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/templates';">
+			<div class="card admin-card text-center" data-href="/admin/templates">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-file-code"></i>
@@ -162,7 +162,7 @@ Admin Panel
 		
 		<!-- Submission Statistics -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/statistics';">
+			<div class="card admin-card text-center" data-href="/admin/statistics">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-graph-up"></i>
@@ -178,7 +178,7 @@ Admin Panel
 		
 		<!-- Scoreboards -->
 		<div class="col-md-6 col-lg-3">
-			<div class="card admin-card text-center" onclick="location.href='/admin/scoreboards';">
+			<div class="card admin-card text-center" data-href="/admin/scoreboards">
 				<div class="card-body">
 					<div class="admin-card-icon">
 						<i class="bi bi-trophy"></i>
@@ -190,6 +190,38 @@ Admin Panel
 					</div>
 				</div>
 			</div>
+		</div>
+
+		<!-- Evaluation queue -->
+		<div class="col-md-6 col-lg-3">
+			<a class="card admin-card text-center text-reset text-decoration-none" href="/admin/queue">
+				<div class="card-body">
+					<div class="admin-card-icon">
+						<i class="bi bi-hourglass-split"></i>
+					</div>
+					<div class="admin-card-title">Queue</div>
+					<hr />
+					<div class="admin-card-description">
+						Evaluators, re-evaluation, results export
+					</div>
+				</div>
+			</a>
+		</div>
+
+		<!-- Audit log -->
+		<div class="col-md-6 col-lg-3">
+			<a class="card admin-card text-center text-reset text-decoration-none" href="/admin/audit">
+				<div class="card-body">
+					<div class="admin-card-icon">
+						<i class="bi bi-journal-text"></i>
+					</div>
+					<div class="admin-card-title">Audit log</div>
+					<hr />
+					<div class="admin-card-description">
+						Administrative actions
+					</div>
+				</div>
+			</a>
 		</div>
 	</div>
 

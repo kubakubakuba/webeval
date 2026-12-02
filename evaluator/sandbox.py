@@ -5,6 +5,8 @@ import signal
 import subprocess
 import tempfile
 
+import seccomp_filter
+
 # Every untrusted tool (make, gcc/as/ld, qtrvsim_cli) runs through run_sandboxed().
 # The sandbox sees a read-only /usr, an empty /tmp and the job directory mounted at /work.
 # Nothing else from the host (project directory, .env, /etc, /opt, /home) is visible,
@@ -25,6 +27,9 @@ OUTPUT_CAP = int(os.getenv("SANDBOX_OUTPUT_CAP", 16 * 1024))			#bytes of stdout/
 # The toolchain and qtrvsim_cli work without /proc. Mounting a fresh procfs is also refused by the kernel
 # under Docker and systemd's ProtectKernelTunables=, which over-mount parts of the existing /proc.
 MOUNT_PROC = os.getenv("SANDBOX_MOUNT_PROC", "0") == "1"
+# seccomp filter of system calls the tools never need (seccomp_filter.py); "0" turns it off, e.g. on an
+# architecture without a filter
+SECCOMP = os.getenv("SANDBOX_SECCOMP", "1") != "0"
 
 class SandboxError(Exception):
 	pass
@@ -48,9 +53,21 @@ def _root_args():
 
 	return args
 
-def _bwrap_args(workdir):
+_seccomp_program = None
+
+def _seccomp_program_bytes():
+	global _seccomp_program
+	if _seccomp_program is None:
+		try:
+			_seccomp_program = seccomp_filter.build()
+		except seccomp_filter.UnsupportedArchitecture as e:
+			raise SandboxError(f"{e}; set SANDBOX_SECCOMP=0 to run the sandbox without it")
+	return _seccomp_program
+
+def _bwrap_args(workdir, seccomp_fd=None):
 	return [
 		BWRAP,
+		*(["--seccomp", str(seccomp_fd)] if seccomp_fd is not None else []),
 		"--unshare-all",		#user, ipc, pid, net, uts, cgroup namespaces
 		"--die-with-parent",
 		"--new-session",
@@ -98,14 +115,22 @@ def run_sandboxed(argv, workdir, timeout, output_cap=OUTPUT_CAP):
 	if BWRAP is None:
 		raise SandboxError("bubblewrap (bwrap) is not installed")
 
-	with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+	with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as program:
+		seccomp_fd = None
+		if SECCOMP:
+			#bwrap reads the filter from an inherited file descriptor
+			program.write(_seccomp_program_bytes())
+			program.flush()
+			program.seek(0)
+			seccomp_fd = program.fileno()
 		process = subprocess.Popen(
-			_bwrap_args(os.path.abspath(workdir)) + list(argv),
+			_bwrap_args(os.path.abspath(workdir), seccomp_fd) + list(argv),
 			stdin=subprocess.DEVNULL,
 			stdout=out,
 			stderr=err,
 			start_new_session=True,
 			preexec_fn=_set_limits(int(timeout) + 1),
+			pass_fds=(seccomp_fd,) if seccomp_fd is not None else (),
 		)
 
 		timed_out = False
